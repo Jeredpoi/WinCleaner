@@ -12,14 +12,26 @@ pub enum Group {
     Apps,
     Dev,
     Drive,
+    /// User-defined folder retention rules.
+    Rules,
+}
+
+/// How sure WinCleaner is that deleting something is fine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Trust {
+    /// Verified cleanup rule: may be deleted automatically, even in the background.
+    High,
+    /// Needs a look: deleted only with the user's consent.
+    Medium,
+    /// Protected or unknown: the app recommends keeping it and never deletes it on its own.
+    Low,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Safety {
-    /// Always safe: pure caches / temp data. Selected by default.
-    Safe,
-    /// Safe but has a side effect (slower first launch, lost history…). Off by default.
-    Careful,
+pub enum Source {
+    Builtin,
+    /// Created by the user (folder retention rule).
+    Rule,
 }
 
 /// Which files inside a target root count as junk.
@@ -33,6 +45,10 @@ pub enum Matcher {
     Ext(&'static [&'static str]),
     /// Drive-wide junk: stray temp / dump files and thumbnail databases.
     Junk,
+    /// File name matches one of the masks (`*` and `?` wildcards, case-insensitive).
+    Glob(Vec<String>),
+    /// Unusually big files (review-only; see [`Special::ReviewOnly`]).
+    Large(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -40,20 +56,27 @@ pub struct Target {
     pub root: PathBuf,
     pub matcher: Matcher,
     pub recursive: bool,
+    /// Remove sub-folders left empty after cleaning (built-in caches only).
+    pub prune: bool,
+    /// Overrides the global "protect recent files" age for this target.
+    pub min_age: Option<std::time::Duration>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Special {
     None,
+    /// Scan and list only; individual files are deleted through the review dialog.
+    ReviewOnly,
     /// The Recycle Bin of the given drive root (e.g. `C:\`).
     RecycleBin(PathBuf),
 }
 
 #[derive(Clone, Debug)]
 pub struct Category {
-    pub id: &'static str,
+    pub id: String,
     pub group: Group,
-    pub safety: Safety,
+    pub trust: Trust,
+    pub source: Source,
     pub needs_admin: bool,
     pub special: Special,
     pub targets: Vec<Target>,
@@ -61,7 +84,7 @@ pub struct Category {
 
 impl Category {
     pub fn default_enabled(&self) -> bool {
-        self.safety == Safety::Safe
+        self.trust == Trust::High && self.special != Special::ReviewOnly
     }
 }
 
@@ -76,6 +99,8 @@ fn any(root: PathBuf) -> Target {
         root,
         matcher: Matcher::Any,
         recursive: true,
+        prune: false,
+        min_age: None,
     }
 }
 
@@ -131,9 +156,9 @@ struct Builder(Vec<Category>);
 impl Builder {
     fn add(
         &mut self,
-        id: &'static str,
+        id: &str,
         group: Group,
-        safety: Safety,
+        trust: Trust,
         needs_admin: bool,
         targets: Vec<Target>,
     ) {
@@ -155,9 +180,10 @@ impl Builder {
             .collect();
         if !targets.is_empty() {
             self.0.push(Category {
-                id,
+                id: id.to_string(),
                 group,
-                safety,
+                trust,
+                source: Source::Builtin,
                 needs_admin,
                 special: Special::None,
                 targets,
@@ -183,7 +209,7 @@ pub fn drive_of(path: &Path) -> Option<PathBuf> {
 /// "no drive filtering" (used by tests and non-Windows hosts).
 pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     use Group::*;
-    use Safety::*;
+    use Trust::*;
     let local = env("LOCALAPPDATA");
     let roaming = env("APPDATA");
     let pdata = env("ProgramData");
@@ -203,18 +229,18 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     temps.extend(l("Temp").map(any));
     #[cfg(not(windows))]
     temps.push(any(std::env::temp_dir()));
-    b.add("user_temp", System, Safe, false, temps);
+    b.add("user_temp", System, High, false, temps);
     b.add(
         "win_temp",
         System,
-        Safe,
+        High,
         true,
         w("Temp").map(any).into_iter().collect(),
     );
     b.add(
         "wu_cache",
         System,
-        Safe,
+        High,
         true,
         w("SoftwareDistribution\\Download")
             .map(any)
@@ -224,7 +250,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     b.add(
         "delivery_opt",
         System,
-        Safe,
+        High,
         true,
         w("ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache")
             .map(any)
@@ -238,10 +264,12 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
                 root: p.clone(),
                 matcher: Matcher::Prefix(prefix),
                 recursive: false,
+                prune: false,
+                min_age: None,
             });
         }
     }
-    b.add("thumbnails", System, Safe, false, thumbs);
+    b.add("thumbnails", System, High, false, thumbs);
     let mut wer: Vec<Target> = Vec::new();
     wer.extend(l("Microsoft\\Windows\\WER").map(any));
     wer.extend(l("CrashDumps").map(any));
@@ -250,29 +278,35 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
             .as_ref()
             .map(|p| any(p.join("Microsoft\\Windows\\WER"))),
     );
-    b.add("error_reports", System, Safe, false, wer);
+    b.add("error_reports", System, High, false, wer);
     let mut dumps: Vec<Target> = Vec::new();
     dumps.extend(w("Minidump").map(any));
     dumps.extend(w("LiveKernelReports").map(|p| Target {
         root: p,
         matcher: Matcher::Ext(&["dmp"]),
         recursive: true,
+        prune: false,
+        min_age: None,
     }));
     dumps.extend(win.as_ref().map(|p| Target {
         root: p.clone(),
         matcher: Matcher::Prefix("MEMORY.DMP"),
         recursive: false,
+        prune: false,
+        min_age: None,
     }));
-    b.add("memory_dumps", System, Safe, true, dumps);
+    b.add("memory_dumps", System, High, true, dumps);
     let mut logs = Vec::new();
     for p in ["Logs\\CBS", "Logs\\DISM", "Panther"] {
         logs.extend(w(p).map(|p| Target {
             root: p,
             matcher: Matcher::Ext(&["log", "cab", "etl"]),
             recursive: true,
+            prune: false,
+            min_age: None,
         }));
     }
-    b.add("win_logs", System, Safe, true, logs);
+    b.add("win_logs", System, High, true, logs);
     let mut shaders: Vec<Target> = Vec::new();
     for p in [
         "D3DSCache",
@@ -284,11 +318,11 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     ] {
         shaders.extend(l(p).map(any));
     }
-    b.add("shader_cache", System, Safe, false, shaders);
+    b.add("shader_cache", System, High, false, shaders);
     b.add(
         "prefetch",
         System,
-        Careful,
+        Medium,
         true,
         w("Prefetch").map(any).into_iter().collect(),
     );
@@ -297,7 +331,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
         old_win.push(any(sd.join("Windows.old")));
         old_win.push(any(sd.join("$WINDOWS.~BT")));
     }
-    b.add("windows_old", System, Careful, true, old_win);
+    b.add("windows_old", System, Medium, true, old_win);
 
     // ── Browsers ────────────────────────────────────────────────────────────
     for (id, rel) in [
@@ -307,12 +341,12 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
         ("br_vivaldi", "Vivaldi\\User Data"),
     ] {
         let t = l(rel).map(|p| chromium_targets(&p)).unwrap_or_default();
-        b.add(id, Browsers, Safe, false, t);
+        b.add(id, Browsers, High, false, t);
     }
     b.add(
         "br_opera",
         Browsers,
-        Safe,
+        High,
         false,
         [
             "Opera Software\\Opera Stable",
@@ -331,27 +365,27 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
                 .collect()
         })
         .unwrap_or_default();
-    b.add("br_firefox", Browsers, Safe, false, ff);
+    b.add("br_firefox", Browsers, High, false, ff);
 
     // ── Apps ────────────────────────────────────────────────────────────────
     b.add(
         "app_discord",
         Apps,
-        Safe,
+        High,
         false,
         r("discord").map(electron_targets).unwrap_or_default(),
     );
     b.add(
         "app_slack",
         Apps,
-        Safe,
+        High,
         false,
         r("Slack").map(electron_targets).unwrap_or_default(),
     );
     b.add(
         "app_vscode",
         Apps,
-        Safe,
+        High,
         false,
         r("Code")
             .map(|p| {
@@ -364,7 +398,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     b.add(
         "app_teams",
         Apps,
-        Safe,
+        High,
         false,
         l("Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache")
             .map(any)
@@ -374,7 +408,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     b.add(
         "app_spotify",
         Apps,
-        Safe,
+        High,
         false,
         ["Spotify\\Data", "Spotify\\Storage"]
             .iter()
@@ -385,7 +419,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
     b.add(
         "app_steam",
         Apps,
-        Safe,
+        High,
         false,
         l("Steam\\htmlcache").map(any).into_iter().collect(),
     );
@@ -405,7 +439,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
         home.as_ref()
             .map(|h| any(h.join(".cargo").join("registry").join("cache"))),
     );
-    b.add("dev_caches", Dev, Careful, false, dev);
+    b.add("dev_caches", Dev, Medium, false, dev);
 
     // ── Drive-specific ──────────────────────────────────────────────────────
     let mut out = b.0;
@@ -419,26 +453,77 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
             c.targets
                 .retain(|t| drive_of(&t.root).as_deref() == Some(d));
         }
-        out.push(Category {
-            id: "recycle_bin",
+        let mk = |id: &str, trust, special, targets| Category {
+            id: id.to_string(),
             group: Drive,
-            safety: Safe,
+            trust,
+            source: Source::Builtin,
             needs_admin: false,
-            special: Special::RecycleBin(d.to_path_buf()),
-            targets: Vec::new(),
-        });
-        out.push(Category {
-            id: "junk_files",
-            group: Drive,
-            safety: Safe,
+            special,
+            targets,
+        };
+        out.push(mk(
+            "recycle_bin",
+            High,
+            Special::RecycleBin(d.to_path_buf()),
+            Vec::new(),
+        ));
+        let whole = |matcher| Target {
+            root: d.to_path_buf(),
+            matcher,
+            recursive: true,
+            prune: false,
+            min_age: None,
+        };
+        // Stray junk anywhere on the drive: a verified pattern, but not a verified *location*.
+        out.push(mk(
+            "junk_files",
+            Medium,
+            Special::None,
+            vec![whole(Matcher::Junk)],
+        ));
+        out.push(mk(
+            "large_files",
+            Medium,
+            Special::ReviewOnly,
+            vec![whole(Matcher::Large(LARGE_FILE_BYTES))],
+        ));
+    }
+    out
+}
+
+/// Files at least this big are offered for review in the drive-wide scan.
+pub const LARGE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Turns the user's retention rules into categories. Rules pointing at missing or
+/// protected folders are skipped.
+pub fn rule_categories(rules: &[crate::config::RetentionRule]) -> Vec<Category> {
+    rules
+        .iter()
+        .filter(|r| {
+            r.enabled
+                && !r.id.is_empty()
+                && crate::retention::validate_folder(&r.folder).is_ok()
+                && r.folder.is_dir()
+        })
+        .map(|r| Category {
+            id: format!("rule:{}", r.id),
+            group: Group::Rules,
+            trust: Trust::High,
+            source: Source::Rule,
             needs_admin: false,
             special: Special::None,
             targets: vec![Target {
-                root: d.to_path_buf(),
-                matcher: Matcher::Junk,
-                recursive: true,
+                root: r.folder.clone(),
+                matcher: if r.patterns.is_empty() {
+                    Matcher::Any
+                } else {
+                    Matcher::Glob(r.patterns.clone())
+                },
+                recursive: r.recursive,
+                prune: false,
+                min_age: Some(std::time::Duration::from_secs(r.older_than_minutes() * 60)),
             }],
-        });
-    }
-    out
+        })
+        .collect()
 }

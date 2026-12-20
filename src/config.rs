@@ -27,6 +27,54 @@ impl Unit {
     }
 }
 
+/// What happens to files WinCleaner removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuarantinePolicy {
+    /// Delete permanently, always.
+    Off,
+    /// Quarantine (restorable) medium-trust files and files removed by folder rules;
+    /// regenerable caches are deleted permanently so space is really freed.
+    MediumAndRules,
+    /// Quarantine everything.
+    All,
+}
+
+/// "Delete files in `folder` older than N" — a user-defined retention rule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RetentionRule {
+    pub id: String,
+    pub name: String,
+    pub folder: PathBuf,
+    pub older_than: u32,
+    pub unit: Unit,
+    /// File masks such as `*.mp4`; empty means every file.
+    pub patterns: Vec<String>,
+    pub recursive: bool,
+    pub enabled: bool,
+}
+
+impl Default for RetentionRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            folder: PathBuf::new(),
+            older_than: 3,
+            unit: Unit::Days,
+            patterns: Vec::new(),
+            recursive: true,
+            enabled: true,
+        }
+    }
+}
+
+impl RetentionRule {
+    pub fn older_than_minutes(&self) -> u64 {
+        u64::from(self.older_than) * self.unit.minutes()
+    }
+}
+
 /// "Every N minutes/hours/days".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +114,12 @@ pub struct Config {
     pub reminder: Schedule,
     pub last_clean_unix: u64,
     pub total_freed_bytes: u64,
+    pub quarantine: QuarantinePolicy,
+    /// Quarantined files are purged after this many days.
+    pub quarantine_days: u32,
+    pub rules: Vec<RetentionRule>,
+    /// Opt-in: ask cloud providers for a hint about unknown files (never sends paths).
+    pub cloud_enabled: bool,
 }
 
 impl Default for Schedule {
@@ -101,6 +155,10 @@ impl Default for Config {
             },
             last_clean_unix: 0,
             total_freed_bytes: 0,
+            quarantine: QuarantinePolicy::MediumAndRules,
+            quarantine_days: 7,
+            rules: Vec::new(),
+            cloud_enabled: false,
         }
     }
 }
@@ -136,7 +194,7 @@ impl Config {
 
     pub fn is_enabled(&self, cat: &crate::rules::Category) -> bool {
         self.categories
-            .get(cat.id)
+            .get(&cat.id)
             .copied()
             .unwrap_or_else(|| cat.default_enabled())
     }
