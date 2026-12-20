@@ -46,7 +46,7 @@ pub fn accent_color(idx: usize, dark: bool) -> Color32 {
     if idx == 0 {
         return rgb(0x2B58E6);
     }
-    mix(rgb(hex), Color32::BLACK, 0.42)
+    mix(rgb(hex), Color32::BLACK, 0.30)
 }
 
 impl Pal {
@@ -126,6 +126,20 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
 
 // --- motion -------------------------------------------------------------------------
 
+// Durations (seconds). Micro-interactions stay short; the "moments" (scan, results,
+// onboarding) are deliberately slower so the user can follow what happens.
+pub const T_HOVER: f32 = 0.12;
+pub const T_TOGGLE: f32 = 0.18;
+pub const T_CHIP: f32 = 0.16;
+pub const T_EXPAND: f32 = 0.26;
+pub const T_PAGE: f32 = 0.24;
+pub const T_STEP: f32 = 0.32;
+pub const T_COUNT: f32 = 0.9;
+/// A scan is shown for at least this long, however fast the disk is.
+pub const MIN_SCAN_VISIBLE: f64 = 6.0;
+/// Same, when Windows asks for reduced motion (no motion, but no instant flash either).
+pub const MIN_SCAN_REDUCED: f64 = 2.5;
+
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 
 pub fn set_reduce_motion(on: bool) {
@@ -140,6 +154,15 @@ pub fn reduce_motion() -> bool {
 pub fn ease_out(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     1.0 - (1.0 - x).powi(3)
+}
+
+pub fn ease_in_out(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    if x < 0.5 {
+        4.0 * x * x * x
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
 }
 
 /// Animated 0..1 value that follows `on` (instant when Reduce Motion is on).
