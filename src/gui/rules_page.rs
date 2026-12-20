@@ -108,8 +108,7 @@ impl App {
             }
         }
         let busy = self.rules_ui.pick.is_some();
-        let browse;
-        if e.rule.folder.as_os_str().is_empty() {
+        let browse = if e.rule.folder.as_os_str().is_empty() {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
             let pt = ui.painter();
@@ -154,7 +153,7 @@ impl App {
                     ))
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            browse = button(
+            button(
                 &mut cu,
                 &p,
                 if busy {
@@ -169,7 +168,7 @@ impl App {
                     ..Btn::default()
                 },
             )
-            .clicked();
+            .clicked()
         } else {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
@@ -222,7 +221,7 @@ impl App {
                 e.rule.folder = std::path::PathBuf::new();
                 e.folder_text.clear();
             }
-            browse = button(
+            button(
                 &mut cu,
                 &p,
                 l.tr("Изменить…", "Change…"),
@@ -233,8 +232,8 @@ impl App {
                     ..Btn::default()
                 },
             )
-            .clicked();
-        }
+            .clicked()
+        };
         if browse {
             let start = e.rule.folder.clone();
             let title = l
