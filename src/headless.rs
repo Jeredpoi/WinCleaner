@@ -27,7 +27,10 @@ pub fn auto_categories(cfg: &Config) -> Vec<Category> {
             c.trust == Trust::High && cfg.is_enabled(c) && (elevated || !c.needs_admin)
         }));
     }
-    cats.extend(rules::rule_categories(&cfg.rules));
+    // Only rules the user marked "delete silently" run unattended.
+    let silent: Vec<_> = cfg.rules.iter().filter(|r| r.silent).cloned().collect();
+    cats.extend(rules::rule_categories(&silent));
+    rules::apply_exclusions(&mut cats, &cfg.exclusions);
     cats
 }
 
@@ -110,6 +113,7 @@ pub fn auto_clean(cfg: &mut Config) -> CleanStats {
     let cats = auto_categories(cfg);
     let opts = Options::from_hours(cfg.min_age_hours);
     let sh = Shared::default();
+    let started = Config::now_unix();
     let disp = Disposer::new(cfg.quarantine);
     let (tx, rx) = std::sync::mpsc::channel();
     scanner::clean_all(&cats, &opts, &sh, &disp, &tx);
@@ -127,6 +131,7 @@ pub fn auto_clean(cfg: &mut Config) -> CleanStats {
     let mut fresh = Config::load();
     fresh.last_clean_unix = Config::now_unix();
     fresh.total_freed_bytes += total.freed;
+    fresh.record("auto", started, &total);
     fresh.save();
     *cfg = fresh;
     if total.freed > 0 {

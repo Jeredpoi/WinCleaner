@@ -151,6 +151,37 @@ mod imp {
         unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), w.as_ptr(), FLAGS) == 0 }
     }
 
+    /// `true` when Windows has "animation effects" switched off.
+    pub fn reduce_motion() -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        let mut on: i32 = 1;
+        // SAFETY: the pointer is a valid, writable BOOL for the duration of the call.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&mut on as *mut i32).cast(),
+                0,
+            )
+        };
+        ok != 0 && on == 0
+    }
+
+    /// Seconds to add to UTC to get local wall-clock time (DST included).
+    pub fn local_offset_secs() -> i64 {
+        use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        // SAFETY: a zeroed TIME_ZONE_INFORMATION is a valid out-parameter.
+        let mut tz: TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
+        let kind = unsafe { GetTimeZoneInformation(&mut tz) };
+        let extra = if kind == 2 {
+            tz.DaylightBias
+        } else {
+            tz.StandardBias
+        };
+        -i64::from(tz.Bias + extra) * 60
+    }
+
     pub fn is_elevated() -> bool {
         let mut token: HANDLE = std::ptr::null_mut();
         // SAFETY: out-pointers reference live locals; the handle is closed below.
@@ -255,8 +286,14 @@ mod imp {
             _ => Lang::En,
         }
     }
+    /// Development stand-in: one fake drive so the interface can be tried on Linux.
     pub fn fixed_drives() -> Vec<Drive> {
-        Vec::new()
+        const GB: u64 = 1 << 30;
+        vec![Drive {
+            root: PathBuf::from("/"),
+            total: 476 * GB,
+            free: 64 * GB,
+        }]
     }
     pub fn recycle_bin_size(_: &Path) -> Stats {
         Stats::default()
@@ -264,6 +301,14 @@ mod imp {
     pub fn empty_recycle_bin(_: &Path) -> bool {
         true
     }
+    pub fn reduce_motion() -> bool {
+        false
+    }
+
+    pub fn local_offset_secs() -> i64 {
+        0
+    }
+
     pub fn is_elevated() -> bool {
         false
     }

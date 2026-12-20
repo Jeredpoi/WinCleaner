@@ -514,6 +514,23 @@ pub const LARGE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Turns the user's retention rules into categories. Rules pointing at missing or
 /// protected folders are skipped.
+/// Adds the user's "always ignore" folders to every target, so they are never entered.
+pub fn apply_exclusions(cats: &mut [Category], exclusions: &[String]) {
+    let norm: Vec<String> = exclusions
+        .iter()
+        .filter(|e| !e.trim().is_empty())
+        .map(|e| crate::util::norm_path(std::path::Path::new(e.trim())))
+        .collect();
+    if norm.is_empty() {
+        return;
+    }
+    for c in cats {
+        for t in &mut c.targets {
+            t.exclude.extend(norm.iter().cloned());
+        }
+    }
+}
+
 pub fn rule_categories(rules: &[crate::config::RetentionRule]) -> Vec<Category> {
     rules
         .iter()

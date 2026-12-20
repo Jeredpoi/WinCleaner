@@ -240,6 +240,13 @@ fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&P
         if !entry.file_type().is_file() {
             continue;
         }
+        // "Always ignore" can name a single file.
+        if !t.exclude.is_empty() {
+            let n = crate::util::norm_path(entry.path());
+            if t.exclude.contains(&n) {
+                continue;
+            }
+        }
         if let Ok(meta) = entry.metadata() {
             visit(
                 entry.path(),
