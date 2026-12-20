@@ -564,31 +564,52 @@ impl App {
             .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    icons::draw(ui.painter(), Icon::Warning, ui.cursor().min + vec2(10.0, 14.0), 20.0, p.me);
-                    ui.add_space(28.0);
-                    ui.vertical(|ui| {
-                        ui.label(semi(l.tr("Часть системных областей недоступна", "Some system areas are unavailable"), 13.0, p.t1));
-                        ui.label(text(
-                            l.tr(
-                                "Нужны права администратора. Остальные области проверены, результат неполный.",
-                                "Administrator rights are needed. Other areas were scanned; the result is incomplete.",
-                            ),
-                            12.0,
-                            p.t2,
-                        ));
+                let wide = ui.available_width() > 700.0;
+                let mut restart = false;
+                let body = |ui: &mut Ui| {
+                    ui.horizontal(|ui| {
+                        icons::draw(ui.painter(), Icon::Warning, ui.cursor().min + vec2(10.0, 12.0), 20.0, p.me);
+                        ui.add_space(28.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(semi(l.tr("Часть системных областей недоступна", "Some system areas are unavailable"), 13.0, p.t1));
+                            ui.add(
+                                egui::Label::new(text(
+                                    l.tr(
+                                        "Нужны права администратора. Остальные области проверены, результат неполный.",
+                                        "Administrator rights are needed. Other areas were scanned; the result is incomplete.",
+                                    ),
+                                    12.5,
+                                    p.t2,
+                                ))
+                                .wrap(),
+                            );
+                        });
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, &p, l.tr("Пропустить", "Skip"), Kind::Ghost, Btn { compact: true, ..Btn::default() }).clicked() {
-                            dismiss = true;
-                        }
-                        if button(ui, &p, l.tr("Перезапустить от администратора", "Restart as administrator"), Kind::Secondary, Btn { compact: true, ..Btn::default() }).clicked()
-                            && crate::sys::relaunch_as_admin()
-                        {
-                            std::process::exit(0);
-                        }
+                };
+                let mut buttons = |ui: &mut Ui| {
+                    if button(ui, &p, l.tr("Перезапустить от администратора", "Restart as administrator"), Kind::Secondary, Btn { compact: true, ..Btn::default() }).clicked() {
+                        restart = true;
+                    }
+                    if button(ui, &p, l.tr("Пропустить", "Skip"), Kind::Ghost, Btn { compact: true, ..Btn::default() }).clicked() {
+                        dismiss = true;
+                    }
+                };
+                if wide {
+                    ui.horizontal(|ui| {
+                        let btn_w = 330.0;
+                        let w = (ui.available_width() - btn_w - 12.0).max(200.0);
+                        ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| body(ui));
+                        ui.allocate_ui_with_layout(vec2(btn_w, 0.0), Layout::left_to_right(Align::Center), |ui| buttons(ui));
                     });
-                });
+                } else {
+                    body(ui);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| buttons(ui));
+                }
+                if restart && crate::sys::relaunch_as_admin() {
+                    std::process::exit(0);
+                }
             });
         if dismiss {
             self.skipped_note = false;

@@ -158,6 +158,14 @@ impl App {
             self.switch_drive(i, now);
             return;
         }
+        // Everything below the header scrolls as one page; only the Clean bar stays put.
+        let page_h = (ui.available_height() - 72.0).max(160.0);
+        let (t, sel_shown) = egui::ScrollArea::vertical()
+            .id_salt("results")
+            .max_height(page_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+        ui.set_width(ui.available_width() - 10.0);
         if self.skipped_note {
             self.admin_banner(ui);
             ui.add_space(theme::GAP);
@@ -372,7 +380,7 @@ impl App {
             .map(|(f, n, c)| widgets::chip_width(ui, n, *c, f.is_some()) + 6.0)
             .sum::<f32>()
             + 32.0;
-        let sort_w = 150.0;
+        let sort_w = (ui.available_width() - chips_w - 44.0).clamp(84.0, 150.0);
         let field_w = 210.0;
         let search_w = if self.search_open { field_w } else { 32.0 };
         let fits = chips_w + 12.0 + sort_w + 6.0 + search_w <= ui.available_width();
@@ -414,7 +422,7 @@ impl App {
                     ui.add_space(4.0);
                     legend_ui(ui, &p, l);
                 });
-            let rest = sort_w + 6.0 + if fits { search_w } else { 32.0 };
+            let rest = sort_w + 22.0 + if fits { search_w } else { 32.0 };
             ui.add_space((ui.available_width() - rest).max(0.0));
             if fits {
                 self.search_ui(ui, field_w);
@@ -523,17 +531,11 @@ impl App {
             ui.add_space(8.0);
         }
 
-        // The list; the bottom bar needs 64 px.
-        let list_h = (ui.available_height() - 64.0).max(100.0);
-        egui::ScrollArea::vertical()
-            .id_salt("results")
-            .max_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
-                self.list_ui(ui, now, &needle);
-                ui.add_space(24.0);
-            });
+        self.list_ui(ui, now, &needle);
+        ui.add_space(24.0);
+        (t, sel_shown)
+            })
+            .inner;
         ui.add_space(8.0);
         self.bottom_bar(ui, now, &t, sel_shown);
         self.anchors.insert("results_hero", ui.min_rect());
