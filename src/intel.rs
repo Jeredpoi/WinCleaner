@@ -1,12 +1,17 @@
 //! "Clean Intelligence": decides how much a file can be trusted for deletion.
 //!
-//! 1. **Local verdict** — rules about location, file type and known junk.
-//! 2. **Learning** — repeated accepted deletions promote a file pattern; a restore
-//!    from quarantine demotes it to "keep" for good.
-//! 3. **Cloud hint (opt-in)** — a provider may say "safe" / "unsafe". The hint is
-//!    only advice: it can lower trust, and can never lift a file to High or past
-//!    the local protections. The app always has the last word.
+//! 1. **Local rules** — location, file type, known junk.
+//! 2. **Knowledge bases** ([`crate::db`]) — several independent sources vote. They are
+//!    indexed and matched on this machine; nothing about your files leaves the PC.
+//! 3. **Learning** — repeated accepted deletions promote a pattern; a restore from
+//!    quarantine demotes it to "keep" for good.
+//!
+//! The databases only advise. The engine decides: protected locations and file types
+//! can never be approved, any "never delete" vote wins, and a file becomes High trust
+//! only when an authoritative source (the OS vendor / our reviewed rules) or two
+//! independent sources agree.
 
+use crate::db::{Advice, Db, Vote};
 use crate::rules::Trust;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -21,8 +26,12 @@ pub enum Reason {
     Unknown,
     LearnedSafe,
     LearnedRestored,
-    CloudUnsafe,
-    CloudSafe,
+    /// A knowledge base says never to delete it.
+    DbUnsafe,
+    /// Authoritative source, or two independent sources, agree it is safe.
+    ConsensusSafe,
+    /// One community source says safe: suggested, the user decides.
+    DbSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,78 +209,50 @@ impl Learned {
     }
 }
 
-// ── cloud hints ─────────────────────────────────────────────────────────────
+// ── knowledge bases ─────────────────────────────────────────────────────────
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Advice {
-    Safe,
-    Unsafe,
-    Unknown,
-}
-
-/// What a provider is allowed to see: never a path, never a user name.
-#[derive(Clone, Debug)]
-pub struct Query {
-    pub name_hash: String,
-    pub ext: String,
-    pub size: u64,
-}
-
-impl Query {
-    pub fn for_file(path: &Path, size: u64) -> Self {
-        Self {
-            name_hash: fingerprint(path, size),
-            ext: path
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default(),
-            size,
-        }
-    }
-}
-
-pub trait Provider: Send + Sync {
-    fn name(&self) -> &str;
-    fn advise(&self, q: &Query) -> Advice;
-}
-
-/// Combines the local verdict with an optional cloud hint. The hint is advice only.
-pub fn decide(local: Verdict, hint: Option<Advice>) -> Verdict {
+/// Combines the local verdict with the databases' votes.
+pub fn decide(local: Verdict, votes: &[Vote]) -> Verdict {
     if matches!(
         local.reason,
         Reason::ProtectedLocation | Reason::ProtectedType | Reason::LearnedRestored
     ) {
         return local;
     }
-    match hint {
-        Some(Advice::Unsafe) => Verdict {
+    if votes.iter().any(|v| v.advice == Advice::Unsafe) {
+        return Verdict {
             trust: Trust::Low,
-            reason: Reason::CloudUnsafe,
+            reason: Reason::DbUnsafe,
+        };
+    }
+    let safe = votes.iter().filter(|v| v.advice == Advice::Safe).count();
+    let authoritative = votes
+        .iter()
+        .any(|v| v.advice == Advice::Safe && v.authoritative);
+    match (local.trust, safe) {
+        (Trust::Medium, n) if authoritative || n >= 2 => Verdict {
+            trust: Trust::High,
+            reason: Reason::ConsensusSafe,
         },
-        // "Safe" never lifts a file to High: the user (or learned history) still decides.
-        Some(Advice::Safe) if local.trust == Trust::Medium => Verdict {
+        // One community voice is a suggestion, never an approval.
+        (Trust::Medium, 1) => Verdict {
             trust: Trust::Medium,
-            reason: Reason::CloudSafe,
+            reason: Reason::DbSafe,
         },
         _ => local,
     }
 }
 
 /// Full pipeline for one file.
-pub fn classify(
-    path: &Path,
-    size: u64,
-    learned: Option<&Learned>,
-    cloud: Option<&dyn Provider>,
-) -> Verdict {
+pub fn classify(path: &Path, size: u64, learned: Option<&Learned>, db: Option<&Db>) -> Verdict {
     let mut v = local_verdict(path);
     if let Some(l) = learned {
         v = l.adjust(path, size, v);
     }
-    let hint = cloud
-        .filter(|_| v.trust == Trust::Medium)
-        .map(|p| p.advise(&Query::for_file(path, size)));
-    decide(v, hint)
+    match db {
+        Some(db) => decide(v, &db.votes(path)),
+        None => v,
+    }
 }
 
 #[cfg(test)]
@@ -280,16 +261,6 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
-    }
-
-    struct Fixed(Advice);
-    impl Provider for Fixed {
-        fn name(&self) -> &str {
-            "fixed"
-        }
-        fn advise(&self, _: &Query) -> Advice {
-            self.0
-        }
     }
 
     #[test]
@@ -303,28 +274,81 @@ mod tests {
         );
     }
 
+    fn vote(source: &'static str, authoritative: bool, advice: Advice) -> Vote {
+        Vote {
+            source,
+            authoritative,
+            advice,
+        }
+    }
+
     #[test]
-    fn cloud_is_advice_only() {
-        let medium = local_verdict(&p("D:\\x\\big.iso"));
-        let safe = Fixed(Advice::Safe);
-        let v = classify(&p("D:\\x\\big.iso"), 1 << 30, None, Some(&safe));
+    fn databases_advise_the_engine_decides() {
+        let f = local_verdict(&p("D:\\x\\big.bin"));
+        assert_eq!(f.trust, Trust::Medium);
+        // one community voice: only a suggestion
+        let one = decide(f, &[vote("winapp2", false, Advice::Safe)]);
         assert_eq!(
-            v,
+            one,
             Verdict {
                 trust: Trust::Medium,
-                reason: Reason::CloudSafe
-            },
-            "safe hint must not auto-approve"
+                reason: Reason::DbSafe
+            }
         );
-        let bad = Fixed(Advice::Unsafe);
+        // two independent sources, or one authoritative source: approved
         assert_eq!(
-            classify(&p("D:\\x\\big.iso"), 1 << 30, None, Some(&bad)).trust,
+            decide(
+                f,
+                &[
+                    vote("a", false, Advice::Safe),
+                    vote("b", false, Advice::Safe)
+                ]
+            )
+            .trust,
+            Trust::High
+        );
+        assert_eq!(
+            decide(f, &[vote("microsoft", true, Advice::Safe)]).trust,
+            Trust::High
+        );
+        // any "never delete" vote wins over any number of "safe"
+        let veto = decide(
+            f,
+            &[
+                vote("a", true, Advice::Safe),
+                vote("b", false, Advice::Unsafe),
+            ],
+        );
+        assert_eq!(
+            veto,
+            Verdict {
+                trust: Trust::Low,
+                reason: Reason::DbUnsafe
+            }
+        );
+        // protections can't be voted away
+        let sys = local_verdict(&p("C:\\Windows\\a.dll"));
+        assert_eq!(
+            decide(sys, &[vote("microsoft", true, Advice::Safe)]).trust,
             Trust::Low
         );
-        // a protected file stays protected whatever the cloud says
-        let v = classify(&p("C:\\Windows\\a.dll"), 10, None, Some(&safe));
-        assert_eq!(v.trust, Trust::Low);
-        assert_eq!(medium.trust, Trust::Medium);
+        let doc = local_verdict(&p("D:\\work\\report.docx"));
+        assert_eq!(
+            decide(
+                doc,
+                &[vote("a", true, Advice::Safe), vote("b", true, Advice::Safe)]
+            )
+            .trust,
+            Trust::Low
+        );
+        // a restored file stays protected whatever the databases say
+        let l = Learned::in_memory();
+        l.record_restore(&p("D:\\x\\big.bin"), 1 << 20);
+        let v = l.adjust(&p("D:\\x\\big.bin"), 1 << 20, f);
+        assert_eq!(
+            decide(v, &[vote("microsoft", true, Advice::Safe)]).trust,
+            Trust::Low
+        );
     }
 
     #[test]
@@ -354,12 +378,5 @@ mod tests {
             l.adjust(&p("C:\\Windows\\x.dll"), 1, prot).trust,
             Trust::Low
         );
-    }
-
-    #[test]
-    fn query_has_no_path() {
-        let q = Query::for_file(&p("C:\\Users\\Ann\\secret\\file.bin"), 10);
-        let dbg = format!("{q:?}");
-        assert!(!dbg.contains("Ann") && !dbg.contains("secret"));
     }
 }

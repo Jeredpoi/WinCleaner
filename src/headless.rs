@@ -19,6 +19,14 @@ pub fn auto_categories(cfg: &Config) -> Vec<Category> {
         .into_iter()
         .filter(|c| c.trust == Trust::High && cfg.is_enabled(c) && (elevated || !c.needs_admin))
         .collect();
+    if cfg.intel_enabled {
+        // The OS vendor's own cleanup list (High trust). Community-database categories need
+        // consent, so they are never part of unattended runs.
+        let extra = crate::db::categories(&crate::db::Db::load(), &cats);
+        cats.extend(extra.into_iter().filter(|c| {
+            c.trust == Trust::High && cfg.is_enabled(c) && (elevated || !c.needs_admin)
+        }));
+    }
     cats.extend(rules::rule_categories(&cfg.rules));
     cats
 }

@@ -1,0 +1,49 @@
+# WinCleaner rules database — reviewed by the maintainers, shipped inside the program.
+# Format:  verdict | directory (env vars and * allowed) | file masks (; separated, * = all) | RECURSE
+# verdict:  safe   = regenerable cache / temp data
+#           unsafe = never delete (credentials, keys, wallets, browser profile data)
+# A "safe" entry only counts as a vote; protected locations/types are always refused by the engine.
+
+safe|%LocalAppData%\Temp|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\INetCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\WER|*|RECURSE
+safe|%LocalAppData%\CrashDumps|*.dmp
+safe|%LocalAppData%\D3DSCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA\DXCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA\GLCache|*|RECURSE
+safe|%LocalAppData%\AMD\DxCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\cache2|*|RECURSE
+safe|%AppData%\discord\Cache|*|RECURSE
+safe|%AppData%\discord\Code Cache|*|RECURSE
+safe|%AppData%\discord\GPUCache|*|RECURSE
+safe|%AppData%\Slack\Cache|*|RECURSE
+safe|%AppData%\Slack\Code Cache|*|RECURSE
+safe|%AppData%\Code\Cache|*|RECURSE
+safe|%AppData%\Code\CachedData|*|RECURSE
+safe|%AppData%\Code\Code Cache|*|RECURSE
+safe|%LocalAppData%\Steam\htmlcache|*|RECURSE
+safe|%LocalAppData%\Spotify\Data|*|RECURSE
+safe|%LocalAppData%\npm-cache|*|RECURSE
+safe|%LocalAppData%\pip\Cache|*|RECURSE
+safe|%LocalAppData%\NuGet\v3-cache|*|RECURSE
+
+# Never delete: secrets and identity.
+unsafe|%UserProfile%\.ssh|*|RECURSE
+unsafe|%UserProfile%\.gnupg|*|RECURSE
+unsafe|%UserProfile%\.aws|*|RECURSE
+unsafe|%UserProfile%\.kube|*|RECURSE
+unsafe|%UserProfile%\.azure|*|RECURSE
+unsafe|%AppData%\Bitcoin|*|RECURSE
+unsafe|%AppData%\Ethereum|*|RECURSE
+unsafe|*|wallet.dat;*.kdbx;*.keystore;id_rsa;id_ed25519;*.pfx;*.p12;*.wallet
+# Never delete: browser profile data (logins, cookies, history, bookmarks).
+unsafe|%LocalAppData%\Google\Chrome\User Data\*|Login Data;Cookies;History;Bookmarks;Web Data;Preferences|
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*|Login Data;Cookies;History;Bookmarks;Web Data;Preferences|
+unsafe|%AppData%\Mozilla\Firefox\Profiles\*|logins.json;key4.db;cookies.sqlite;places.sqlite|
