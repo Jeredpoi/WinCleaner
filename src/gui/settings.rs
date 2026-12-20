@@ -113,8 +113,8 @@ impl App {
             section(ui, &p, "Cloud Intelligence", |ui| {
                 ui.label(text(
                     l.tr(
-                        "Для больших подозрительных файлов приложение сверяется с базами знаний: своими правилами, списком очистки Microsoft и списками сообщества. Это только подсказка — решение принимает локальная проверка.",
-                        "For large suspicious files the app consults knowledge bases: its own rules, Microsoft's cleanup list and community lists. It is only a hint — the local check decides.",
+                        "Приложение сверяется с базами знаний: своими правилами, каталогом из репозитория проекта, списком очистки Microsoft и списками сообщества. Это только подсказка — решение принимает локальная проверка.",
+                        "The app consults knowledge bases: its own rules, the catalog hosted in the project repository, Microsoft's cleanup list and community lists. It is only a hint — the local check decides.",
                     ),
                     12.5,
                     p.t2,
@@ -123,9 +123,19 @@ impl App {
                     ui,
                     &p,
                     l.tr("Использовать базы знаний", "Use knowledge bases"),
-                    l.tr("Сверка идёт на этом компьютере. Данные о ваших файлах никуда не отправляются.", "Matching happens on this PC. Nothing about your files is sent anywhere."),
+                    l.tr("Сверка идёт на этом компьютере. Раз в сутки приложение скачивает свежий каталог с GitHub (проверяется по контрольной сумме); данные о ваших файлах никуда не отправляются.", "Matching happens on this PC. Once a day the app downloads the latest catalog from GitHub (checked against a checksum); nothing about your files is sent."),
                     &mut self.cfg.intel_enabled,
                 );
+                let cat = crate::catalog::load();
+                ui.label(text(
+                    &if l == crate::config::Lang::Ru {
+                        format!("Каталог: версия {} · {}", cat.version, if cat.updated { "обновлён из репозитория" } else { "встроенная копия" })
+                    } else {
+                        format!("Catalog: version {} · {}", cat.version, if cat.updated { "updated from the repository" } else { "built-in copy" })
+                    },
+                    12.0,
+                    p.t3,
+                ));
             });
         });
     }

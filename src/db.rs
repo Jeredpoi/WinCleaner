@@ -6,6 +6,7 @@
 //!
 //! Sources:
 //! * `WinCleaner rules` — `data/intel.txt`, reviewed through pull requests and compiled in.
+//! * `WinCleaner catalog` — `data/catalog.txt`, the big repository-hosted list (see `catalog.rs`).
 //! * `Microsoft Disk Cleanup` — the cleanup handlers Windows itself registers.
 //! * `Winapp2 community database` — optional `winapp2.ini` placed by the user
 //!   (CC BY-SA, so it is read from the user's copy and never redistributed here).
@@ -329,6 +330,14 @@ impl Db {
             authoritative: true,
             index: parse_rules(include_str!("../data/intel.txt"), &system_env),
         });
+        db.sources.push(Source {
+            name: "WinCleaner catalog",
+            authoritative: false,
+            index: parse_rules(
+                &crate::catalog::sanitize(&crate::catalog::load().text),
+                &system_env,
+            ),
+        });
         #[cfg(windows)]
         if let Some(text) = read_volume_caches() {
             db.sources.push(Source {
@@ -424,6 +433,7 @@ pub fn categories(db: &Db, existing: &[crate::rules::Category]) -> Vec<crate::ru
     let mut out = Vec::new();
     for (name, id, trust, admin) in [
         ("Microsoft Disk Cleanup", "db_ms", Trust::High, true),
+        ("WinCleaner catalog", "db_catalog", Trust::Medium, false),
         ("Winapp2 community", "db_community", Trust::Medium, false),
     ] {
         let Some(src) = db.sources.iter().find(|s| s.name == name) else {
@@ -440,7 +450,7 @@ pub fn categories(db: &Db, existing: &[crate::rules::Category]) -> Vec<crate::ru
                 if crate::retention::is_root_like(&root) || covered(&owned) || covered(&taken) {
                     continue;
                 }
-                if id == "db_community" && crate::intel::in_system_tree(&root) {
+                if id != "db_ms" && crate::intel::in_system_tree(&root) {
                     continue; // community lists never reach into the OS
                 }
                 taken.push(n);

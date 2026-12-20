@@ -588,6 +588,12 @@ pub fn run(cfg: Config) -> eframe::Result {
         width: 64,
         height: 64,
     };
+    if cfg.intel_enabled {
+        // Pick up a newer repository catalog in the background; the next scan uses it.
+        std::thread::spawn(|| {
+            crate::catalog::refresh(Config::now_unix());
+        });
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("WinCleaner")

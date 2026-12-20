@@ -327,6 +327,38 @@ mod imp {
 
 pub use imp::*;
 
+/// Downloads an HTTPS URL with the system `curl` (bundled with Windows 10+), capped in size
+/// and time. No extra HTTP stack is linked into the program. `None` on any failure.
+pub fn curl_https(url: &str, max_bytes: u64) -> Option<Vec<u8>> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    cmd.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--tlsv1.2",
+        "--max-time",
+        "25",
+        "--max-filesize",
+        &max_bytes.to_string(),
+        url,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::schtasks_interval as iv;
