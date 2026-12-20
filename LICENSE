@@ -1,0 +1,44 @@
+WinCleaner Source-Available License (WSAL) v1.0
+Copyright (c) 2026 Jeredpoi. All rights reserved.
+
+The source code of WinCleaner is public so that anyone can read, audit and
+learn from it. Public does NOT mean free to copy. By using, viewing or
+contributing to this software you agree to the terms below.
+
+1. WHAT YOU MAY DO
+   a. Read, study and audit the source code.
+   b. Download the official binaries from the official releases page and use
+      them for personal, non-commercial purposes, free of charge.
+   c. Fork the repository on GitHub solely to prepare and submit a pull request
+      back to the official repository.
+   d. Quote short excerpts of the code (up to 20 lines) for criticism, review,
+      education or security research, with attribution.
+
+2. WHAT YOU MAY NOT DO
+   a. Copy, reproduce, republish or redistribute the source code or binaries,
+      in whole or in part (except as allowed in 1.c and 1.d).
+   b. Create, publish or distribute modified versions or derivative works,
+      forks, ports or rewrites that are based on this code.
+   c. Sell, sublicense, rent or otherwise commercialise the software or
+      anything derived from it, or bundle it with other products.
+   d. Remove or alter copyright notices, or present the software or its
+      design (name, logo, user interface) as your own.
+   e. Use the code, text or assets to train machine-learning models for the
+      purpose of reproducing this software.
+   f. Use the name "WinCleaner" or its logo for other software.
+
+3. CONTRIBUTIONS
+   By submitting a pull request you grant the copyright holder a perpetual,
+   worldwide, royalty-free, irrevocable licence to use, modify and distribute
+   your contribution as part of WinCleaner under any terms.
+
+4. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. THE
+   SOFTWARE DELETES FILES BY DESIGN; YOU USE IT AT YOUR OWN RISK. THE AUTHOR
+   IS NOT LIABLE FOR ANY DAMAGE OR DATA LOSS ARISING FROM ITS USE.
+
+5. TERMINATION
+   Any breach of these terms terminates your rights under this licence
+   automatically.
+
+For any use not covered here, ask the copyright holder for written permission.
