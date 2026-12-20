@@ -59,7 +59,7 @@ WinCleaner has no background service. Everything is a normal Windows scheduled t
 |---|---|
 | `WinCleaner\AutoClean` | Silent cleaning on your schedule — only *High* items and folder rules you marked “delete silently”. |
 | `WinCleaner\Reminder` | A toast reminding you to clean. |
-| Startup entry | Scans a few seconds after sign-in and shows how much can be freed (threshold configurable, can be turned off). |
+| Startup entry | Scans shortly after sign-in and shows how much can be freed (threshold configurable, can be turned off). |
 
 ## ⬇️ Install
 

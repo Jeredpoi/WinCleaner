@@ -22,7 +22,7 @@
   <text x="290" y="160" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="76" font-weight="700" fill="#E9ECF0" letter-spacing="-1.5">WinCleaner</text>
   <text x="293" y="208" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="28" fill="#A5AEBA">Fast, careful Windows cleaner written in Rust</text>
   <g font-family="'JetBrains Mono',Consolas,monospace" font-size="18" fill="#86909C">
-    <text x="293" y="254">~10 MB RAM idle  ·  no background service  ·  quarantine &amp; restore</text>
+    <text x="293" y="254">no background service  ·  quarantine &amp; restore  ·  local matching only</text>
   </g>
   <!-- trust dots -->
   <g transform="translate(1040 72)">
