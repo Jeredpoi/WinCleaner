@@ -251,7 +251,13 @@ fn age_ok(modified: Option<SystemTime>, min_age: Duration) -> bool {
 /// The single directory walker. Calls `visit(path, len, old_enough)` for every regular
 /// file. Symlinks and junctions are never followed (not even the root), and the
 /// target's `exclude` folders (covered by other categories, quarantine…) are skipped.
-fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&Path, u64, bool)) {
+fn walk_raw(
+    t: &Target,
+    min_age: Duration,
+    sh: &Shared,
+    modified_only: bool,
+    mut visit: impl FnMut(&Path, u64, bool),
+) {
     // A root that is itself excluded, or sits inside an excluded folder, is not walked at all.
     if !t.exclude.is_empty() {
         let root = crate::util::norm_path(&t.root);
@@ -307,9 +313,16 @@ fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&P
             if is_cloud_placeholder(&meta) {
                 continue;
             }
-            // A copied or moved file keeps its old modification time, so the newer of
-            // modified/created decides how "old" it really is here.
-            let stamp = newest_stamp(&meta);
+            // Explicit retention rules are about the file's modification age. Using the
+            // creation time here would make a copied/renamed old file look newly created
+            // on Windows and prevent the rule from matching it.
+            let stamp = if modified_only {
+                meta.modified().ok()
+            } else {
+                // A copied or moved file keeps its old modification time, so the newer of
+                // modified/created decides how "old" it really is for global protection.
+                newest_stamp(&meta)
+            };
             visit(entry.path(), meta.len(), age_ok(stamp, min_age));
         }
     }
@@ -318,11 +331,17 @@ fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&P
 /// Calls `f` for every file of `target` that matches its matcher and is old enough.
 fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, u64)) {
     let min_age = target.min_age.unwrap_or(opts.min_age);
-    walk_raw(target, min_age, sh, |p, len, old| {
-        if old && matches(&target.matcher, p, len) {
-            f(p, len);
-        }
-    });
+    walk_raw(
+        target,
+        min_age,
+        sh,
+        target.min_age.is_some(),
+        |p, len, old| {
+            if old && matches(&target.matcher, p, len) {
+                f(p, len);
+            }
+        },
+    );
 }
 
 pub fn scan_target(t: &Target, opts: &Options, sh: &Shared) -> Stats {
@@ -349,7 +368,7 @@ pub fn scan_sweep(junk: &Target, large: &Target, opts: &Options, sh: &Shared) ->
     // The union of both exclusion lists is applied: files skipped by either are skipped.
     let mut merged = junk.clone();
     merged.exclude.extend(large.exclude.iter().cloned());
-    walk_raw(&merged, min_age, sh, |p, len, old| {
+    walk_raw(&merged, min_age, sh, false, |p, len, old| {
         if !old {
             return;
         }
