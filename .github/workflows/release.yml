@@ -38,29 +38,25 @@ jobs:
       - name: Build release
         if: steps.v.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
         run: cargo build --release --locked
-      - name: Package
+      - name: Build installer
         if: steps.v.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          $name = "WinCleaner-${{ steps.v.outputs.tag }}-windows-x64"
-          New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item target/release/wincleaner.exe "dist/WinCleaner.exe"
-          Copy-Item LICENSE* dist/ -ErrorAction SilentlyContinue
-          Compress-Archive -Path dist/* -DestinationPath "$name.zip"
-          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File "$name.zip.sha256" -Encoding ascii
-          Copy-Item dist/WinCleaner.exe "WinCleaner.exe"
-          (Get-FileHash "WinCleaner.exe" -Algorithm SHA256).Hash.ToLower() + "  WinCleaner.exe" | Out-File "WinCleaner.exe.sha256" -Encoding ascii
+          choco install innosetup -y --no-progress
+          $ver = "${{ steps.v.outputs.tag }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer\WinCleaner.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $setup = "dist\WinCleaner-Setup-$ver.exe"
+          (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower() + "  WinCleaner-Setup-$ver.exe" | Out-File "$setup.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v4
         if: steps.v.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
         with:
-          name: WinCleaner-windows-x64
+          name: WinCleaner-Setup
           path: |
-            WinCleaner.exe
-            WinCleaner.exe.sha256
-            WinCleaner-*.zip
-            WinCleaner-*.zip.sha256
+            dist/WinCleaner-Setup-*.exe
+            dist/WinCleaner-Setup-*.exe.sha256
       - name: Publish GitHub Release
         if: steps.v.outputs.new == 'true'
         shell: pwsh
         run: |
-          gh release create "${{ steps.v.outputs.tag }}" --target "${{ github.sha }}" --title "WinCleaner ${{ steps.v.outputs.tag }}" --generate-notes WinCleaner.exe WinCleaner.exe.sha256 (Get-ChildItem WinCleaner-*.zip*).FullName
+          gh release create "${{ steps.v.outputs.tag }}" --target "${{ github.sha }}" --title "WinCleaner ${{ steps.v.outputs.tag }}" --generate-notes (Get-ChildItem dist\WinCleaner-Setup-*).FullName

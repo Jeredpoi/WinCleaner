@@ -11,4 +11,5 @@ pub mod retention;
 pub mod rules;
 pub mod scanner;
 pub mod sys;
+pub mod update;
 pub mod util;

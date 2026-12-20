@@ -78,7 +78,20 @@ pub struct Row {
 }
 
 /// Messages from helper threads to the UI.
+/// State of the self-update flow.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Upd {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(crate::update::Release),
+    Downloading(crate::update::Release),
+    Failed(String),
+}
+
 pub enum Msg {
+    Checked(Result<Option<crate::update::Release>, String>),
+    Downloaded(Result<std::path::PathBuf, String>),
     Places(String, Vec<(PathBuf, Stats)>),
     Files(String, Vec<FileRow>),
     CleanedFiles(CleanStats),
@@ -138,6 +151,7 @@ pub struct App {
     pub set_ui: settings::SettingsUi,
     pub onb: Option<onboarding::Onb>,
     pub toast: Option<(String, f64)>,
+    pub upd: Upd,
     pub quarantine_cache: Option<(Instant, Vec<crate::quarantine::BatchInfo>)>,
 }
 
@@ -166,7 +180,9 @@ impl App {
                 let _ = tx.send(Msg::Purged);
             }
         });
-        Self {
+        let auto_check = cfg.update_check
+            && Config::now_unix().saturating_sub(cfg.last_update_check_unix) > 6 * 3600;
+        let mut app = Self {
             saved: cfg.clone(),
             cfg,
             changed_at: None,
@@ -199,10 +215,21 @@ impl App {
             suspect: None,
             rules_ui: rules_page::RulesUi::default(),
             set_ui: settings::SettingsUi::default(),
+            upd: Upd::Idle,
             onb,
             toast: None,
             quarantine_cache: None,
+        };
+        if auto_check {
+            app.check_updates();
         }
+        // Re-register autostart / scheduled tasks so they point at the current exe
+        // (after an update or when the program was moved).
+        if app.cfg.run_at_startup || app.cfg.auto_clean.enabled || app.cfg.reminder.enabled {
+            let c = app.cfg.clone();
+            std::thread::spawn(move || sys::apply_system_settings(&c));
+        }
+        app
     }
 
     fn is_dark(ctx: &egui::Context, cfg: &Config) -> bool {
@@ -215,6 +242,28 @@ impl App {
 
     pub fn l(&self) -> Lang {
         self.cfg.lang
+    }
+
+    /// Looks for a newer release in the background.
+    pub fn check_updates(&mut self) {
+        if matches!(self.upd, Upd::Checking | Upd::Downloading(_)) {
+            return;
+        }
+        self.upd = Upd::Checking;
+        self.cfg.last_update_check_unix = Config::now_unix();
+        let tx = self.msg_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Checked(crate::update::check()));
+        });
+    }
+
+    /// Downloads the installer; when verified it is started and the app exits.
+    pub fn install_update(&mut self, rel: crate::update::Release) {
+        self.upd = Upd::Downloading(rel.clone());
+        let tx = self.msg_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Downloaded(crate::update::download(&rel)));
+        });
     }
 
     pub fn go(&mut self, page: Page, now: f64) {
@@ -316,6 +365,20 @@ impl App {
                 self.toast(t, now);
             }
             Msg::Purged => self.quarantine_cache = None,
+            Msg::Checked(r) => {
+                self.upd = match r {
+                    Ok(Some(rel)) => Upd::Available(rel),
+                    Ok(None) => Upd::UpToDate,
+                    Err(e) => Upd::Failed(e),
+                }
+            }
+            Msg::Downloaded(r) => match r {
+                Ok(path) => match crate::update::launch_installer(&path) {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => self.upd = Upd::Failed(e),
+                },
+                Err(e) => self.upd = Upd::Failed(e),
+            },
             Msg::Started(cats, db, skipped) => self.on_started(cats, db, skipped, now),
         }
         ctx.request_repaint();
@@ -433,6 +496,24 @@ impl App {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let on = self.cfg.intel_enabled;
+            if let Upd::Available(rel) = &self.upd {
+                let label = format!(
+                    "{} {}",
+                    l.tr("Доступна версия", "Update available:"),
+                    rel.version
+                );
+                if widgets::button(
+                    ui,
+                    &p,
+                    &label,
+                    widgets::Kind::Secondary,
+                    widgets::Btn::default(),
+                )
+                .clicked()
+                {
+                    self.go(Page::Settings, now);
+                }
+            }
             ui.horizontal(|ui| {
                 icons::draw(
                     ui.painter(),

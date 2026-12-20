@@ -329,7 +329,7 @@ pub use imp::*;
 
 /// Downloads an HTTPS URL with the system `curl` (bundled with Windows 10+), capped in size
 /// and time. No extra HTTP stack is linked into the program. `None` on any failure.
-pub fn curl_https(url: &str, max_bytes: u64) -> Option<Vec<u8>> {
+pub fn curl_https(url: &str, max_bytes: u64, max_secs: u32) -> Option<Vec<u8>> {
     if !url.starts_with("https://") {
         return None;
     }
@@ -345,7 +345,7 @@ pub fn curl_https(url: &str, max_bytes: u64) -> Option<Vec<u8>> {
         "=https",
         "--tlsv1.2",
         "--max-time",
-        "25",
+        &max_secs.to_string(),
         "--max-filesize",
         &max_bytes.to_string(),
         url,
