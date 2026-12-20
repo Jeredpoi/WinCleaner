@@ -14,7 +14,7 @@ use crate::util::{fmt_date, fmt_day, fmt_hm, fmt_size};
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense, Ui, pos2, vec2};
 use std::time::Instant;
 
-const CARD_H: f32 = 94.0;
+const CARD_H: f32 = 100.0;
 
 fn source_name(l: Lang, s: &str) -> &'static str {
     match s {
@@ -87,6 +87,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 14.0);
                 self.journal_cards(ui, off);
                 ui.add_space(theme::GAP);
                 if !batches.is_empty() {
@@ -152,47 +153,98 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         match i {
                             0 => {
-                                ui.label(text(l.tr("Удалено всего", "Removed in total"), 12.0, p.t3));
-                                ui.label(mono(fmt_size(ru, total), 20.0, p.t1).family(theme::semi()));
+                                ui.label(text(
+                                    l.tr("Удалено всего", "Removed in total"),
+                                    12.0,
+                                    p.t3,
+                                ));
+                                ui.label(
+                                    mono(fmt_size(ru, total), 20.0, p.t1).family(theme::semi()),
+                                );
                                 ui.label(text(
                                     if ru {
-                                        format!("{} {}", pw::group_digits(n), pw::plural_ru(n, "очистка", "очистки", "очисток"))
+                                        format!(
+                                            "{} {}",
+                                            pw::group_digits(n),
+                                            pw::plural_ru(n, "очистка", "очистки", "очисток")
+                                        )
                                     } else {
-                                        format!("{n} {}", if n == 1 { "cleaning" } else { "cleanings" })
+                                        format!(
+                                            "{n} {}",
+                                            if n == 1 { "cleaning" } else { "cleanings" }
+                                        )
                                     },
                                     12.0,
                                     p.t3,
                                 ));
                             }
                             1 => {
-                                ui.label(text(l.tr("Последняя очистка", "Last cleaning"), 12.0, p.t3));
+                                ui.label(text(
+                                    l.tr("Последняя очистка", "Last cleaning"),
+                                    12.0,
+                                    p.t3,
+                                ));
                                 match &last {
                                     Some(h) => {
-                                        ui.label(mono(format!("{} {}", fmt_day(h.unix, off), fmt_hm(h.unix, off)), 20.0, p.t1).family(theme::semi()));
-                                        ui.label(text(format!("{} {}", fmt_size(ru, h.freed), l.tr("удалено", "removed")), 12.0, p.t3));
+                                        ui.label(
+                                            mono(
+                                                format!(
+                                                    "{} {}",
+                                                    fmt_day(h.unix, off),
+                                                    fmt_hm(h.unix, off)
+                                                ),
+                                                20.0,
+                                                p.t1,
+                                            )
+                                            .family(theme::semi()),
+                                        );
+                                        ui.label(text(
+                                            format!(
+                                                "{} {}",
+                                                fmt_size(ru, h.freed),
+                                                l.tr("удалено", "removed")
+                                            ),
+                                            12.0,
+                                            p.t3,
+                                        ));
                                     }
                                     None => {
                                         ui.label(mono("—", 20.0, p.t1).family(theme::semi()));
-                                        ui.label(text(l.tr("пока не было", "none yet"), 12.0, p.t3));
+                                        ui.label(text(
+                                            l.tr("пока не было", "none yet"),
+                                            12.0,
+                                            p.t3,
+                                        ));
                                     }
                                 }
                             }
                             _ => {
-                                ui.label(text(l.tr("Вернуть удалённое", "Get files back"), 12.0, p.t3));
                                 ui.label(text(
-                                    l.tr(
-                                        "Удалённое лежит в Корзине — откройте её и нажмите «Восстановить».",
-                                        "Removed files wait in the Recycle Bin — open it and press Restore.",
-                                    ),
+                                    l.tr("Вернуть удалённое", "Get files back"),
                                     12.0,
-                                    p.t2,
+                                    p.t3,
                                 ));
+                                ui.add(
+                                    egui::Label::new(text(
+                                        l.tr(
+                                            "Удалённое лежит в Корзине Windows",
+                                            "Removed files wait in the Windows Recycle Bin",
+                                        ),
+                                        12.0,
+                                        p.t2,
+                                    ))
+                                    .truncate(),
+                                );
                                 if button(
                                     ui,
                                     &p,
                                     l.tr("Открыть Корзину", "Open Recycle Bin"),
                                     Kind::Secondary,
-                                    Btn { compact: true, icon: Some(Icon::Restore), ..Btn::default() },
+                                    Btn {
+                                        compact: true,
+                                        icon: Some(Icon::Restore),
+                                        ..Btn::default()
+                                    },
                                 )
                                 .clicked()
                                 {
@@ -651,8 +703,8 @@ impl App {
                 ) + &format!(
                     " — {}",
                     l.tr(
-                        "файлы заняты или защищены, они остались на месте",
-                        "files were in use or protected and stayed in place"
+                        "файлы остались на месте (заняты, нет доступа или изменились)",
+                        "files stayed in place (in use, no permission or changed)"
                     )
                 ),
                 12.0,

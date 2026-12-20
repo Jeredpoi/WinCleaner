@@ -110,8 +110,8 @@ impl App {
                     &p,
                     l.tr("Чистить автоматически", "Clean automatically"),
                     l.tr(
-                        "Трогает только безопасное (уровень «Высокий») и правила папок с пометкой «удалять автоматически». Всё остальное — только с вашего согласия.",
-                        "Only touches safe items (the High level) and folder rules set to \"delete automatically\". Everything else needs your consent.",
+                        "Только безопасное и правила «удалять автоматически». Остальное — с вашего согласия.",
+                        "Only safe items and \"delete automatically\" rules. Everything else needs your consent.",
                     ),
                     &mut self.cfg.auto_clean.enabled,
                 );
