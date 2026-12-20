@@ -236,11 +236,8 @@ impl App {
         let l = self.l();
         if self.scan.all_done() {
             return if self.cfg.intel_enabled {
-                l.tr(
-                    "Сверяюсь с базой знаний (Cloud Intelligence)…",
-                    "Checking the knowledge base (Cloud Intelligence)…",
-                )
-                .to_owned()
+                l.tr("Сверяюсь с базами знаний…", "Checking the knowledge bases…")
+                    .to_owned()
             } else {
                 l.tr("Считаю итог…", "Adding it up…").to_owned()
             };
