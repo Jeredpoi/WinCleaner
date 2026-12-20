@@ -861,7 +861,7 @@ impl App {
                         if really_freed {
                             l.tr("Освобождено", "Freed")
                         } else {
-                            l.tr("Перенесено в карантин", "Moved to quarantine")
+                            l.tr("Перемещено в Корзину", "Moved to the Recycle Bin")
                         },
                         12.0,
                         p.t3,
@@ -951,8 +951,8 @@ impl App {
                     ui.add_space(4.0);
                     ui.label(text(
                         l.tr(
-                            "Файлы лежат в карантине и занимают место до окончания срока. Чтобы освободить сразу — удалите их из карантина в Журнале.",
-                            "The files wait in quarantine and still use space until it expires. To free it now, delete them from quarantine in the Journal.",
+                            "Файлы лежат в Корзине и занимают место, пока вы её не очистите. Чтобы освободить место сразу — очистите Корзину.",
+                            "The files sit in the Recycle Bin and still use space until you empty it. To free space now, empty the Recycle Bin.",
                         ),
                         12.0,
                         p.t2,
@@ -1403,7 +1403,12 @@ pub fn drive_switcher(
 ) {
     let ru = l == Lang::Ru;
     let Some(cur) = items.get(sel) else { return };
-    let label = format!("{}  {} {}", cur.name, l.tr("своб.", "free"), fmt_size(ru, cur.free));
+    let label = format!(
+        "{}  {} {}",
+        cur.name,
+        l.tr("своб.", "free"),
+        fmt_size(ru, cur.free)
+    );
     let f = FontId::new(12.5, theme::semi());
     let g = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.t1);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, 32.0), Sense::click());
@@ -1416,38 +1421,85 @@ pub fn drive_switcher(
         Stroke::new(1.0, p.line2),
         StrokeKind::Inside,
     );
-    icons::draw(pt, Icon::Disk, pos2(rect.left() + 18.0, rect.center().y), 16.0, p.t2);
-    pt.text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, label, f, p.t1);
-    icons::draw(pt, Icon::ChevronDown, pos2(rect.right() - 16.0, rect.center().y), 14.0, p.t3);
+    icons::draw(
+        pt,
+        Icon::Disk,
+        pos2(rect.left() + 18.0, rect.center().y),
+        16.0,
+        p.t2,
+    );
+    pt.text(
+        pos2(rect.left() + 34.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        f,
+        p.t1,
+    );
+    icons::draw(
+        pt,
+        Icon::ChevronDown,
+        pos2(rect.right() - 16.0, rect.center().y),
+        14.0,
+        p.t3,
+    );
     widgets::focus_ring(ui, p, &resp, rect, theme::R_BTN);
     widgets::pointer(&resp);
     egui::Popup::menu(&resp)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             ui.set_min_width(280.0);
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for (i, d) in items.iter().enumerate() {
-                    let (r, rr) = ui.allocate_exact_size(vec2(ui.available_width().max(280.0), 44.0), Sense::click());
-                    let hh = anim(ui.ctx(), rr.id.with("h"), rr.hovered(), theme::T_HOVER);
-                    let pt = ui.painter();
-                    pt.rect_filled(r, CornerRadius::same(6), alpha(p.bg3, hh));
-                    icons::draw(pt, Icon::Disk, pos2(r.left() + 18.0, r.center().y), 18.0, if i == sel { p.acc } else { p.t2 });
-                    pt.text(pos2(r.left() + 38.0, r.top() + 15.0), Align2::LEFT_CENTER, &d.name, FontId::new(13.0, theme::semi()), p.t1);
-                    pt.text(
-                        pos2(r.left() + 38.0, r.top() + 31.0),
-                        Align2::LEFT_CENTER,
-                        format!("{} {} {} {}", l.tr("Свободно", "Free"), fmt_size(ru, d.free), l.tr("из", "of"), fmt_size(ru, d.total)),
-                        FontId::monospace(11.5),
-                        p.t3,
-                    );
-                    if i == sel {
-                        icons::draw(pt, Icon::Check, pos2(r.right() - 16.0, r.center().y), 16.0, p.acc);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for (i, d) in items.iter().enumerate() {
+                        let (r, rr) = ui.allocate_exact_size(
+                            vec2(ui.available_width().max(280.0), 44.0),
+                            Sense::click(),
+                        );
+                        let hh = anim(ui.ctx(), rr.id.with("h"), rr.hovered(), theme::T_HOVER);
+                        let pt = ui.painter();
+                        pt.rect_filled(r, CornerRadius::same(6), alpha(p.bg3, hh));
+                        icons::draw(
+                            pt,
+                            Icon::Disk,
+                            pos2(r.left() + 18.0, r.center().y),
+                            18.0,
+                            if i == sel { p.acc } else { p.t2 },
+                        );
+                        pt.text(
+                            pos2(r.left() + 38.0, r.top() + 15.0),
+                            Align2::LEFT_CENTER,
+                            &d.name,
+                            FontId::new(13.0, theme::semi()),
+                            p.t1,
+                        );
+                        pt.text(
+                            pos2(r.left() + 38.0, r.top() + 31.0),
+                            Align2::LEFT_CENTER,
+                            format!(
+                                "{} {} {} {}",
+                                l.tr("Свободно", "Free"),
+                                fmt_size(ru, d.free),
+                                l.tr("из", "of"),
+                                fmt_size(ru, d.total)
+                            ),
+                            FontId::monospace(11.5),
+                            p.t3,
+                        );
+                        if i == sel {
+                            icons::draw(
+                                pt,
+                                Icon::Check,
+                                pos2(r.right() - 16.0, r.center().y),
+                                16.0,
+                                p.acc,
+                            );
+                        }
+                        widgets::pointer(&rr);
+                        if rr.clicked() {
+                            *picked = Some(i);
+                        }
                     }
-                    widgets::pointer(&rr);
-                    if rr.clicked() {
-                        *picked = Some(i);
-                    }
-                }
-            });
+                });
         });
 }

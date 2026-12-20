@@ -105,12 +105,11 @@ impl App {
                 true,
             ),
             _ => (
-                format!(
-                    "{} {} {}",
-                    l.tr("Спорное уйдёт в карантин на", "Anything uncertain goes to quarantine for"),
-                    self.cfg.quarantine_days,
-                    l.tr("дн.", "days")
-                ),
+                l.tr(
+                    "Удалённое попадёт в Корзину — вернуть можно оттуда",
+                    "Deleted items go to the Recycle Bin — you can restore them from there",
+                )
+                .to_owned(),
                 false,
             ),
         }
@@ -174,7 +173,14 @@ impl App {
                 "Метки: «Безопасно» — удалять можно, «Проверьте» — посмотрите сами, «Защищено» — не трогаем. Подробнее — кнопка «?» над списком.",
                 "Labels: “Safe” — fine to delete, “Review” — take a look first, “Protected” — we never touch it. More: the “?” button above the list.",
             );
-            if strip(ui, &p, Icon::Info, msg, p.acc, Some(l.tr("Понятно", "Got it"))) {
+            if strip(
+                ui,
+                &p,
+                Icon::Info,
+                msg,
+                p.acc,
+                Some(l.tr("Понятно", "Got it")),
+            ) {
                 self.cfg.legend_seen = true;
             }
             ui.add_space(8.0);
@@ -189,46 +195,65 @@ impl App {
         let mut toggle_level: Option<Trust> = None;
         widgets::card(ui, &p, |ui| {
             ui.set_width(ui.available_width());
-            let right_w = if ui.available_width() > 560.0 { 236.0 } else { 0.0 };
+            let right_w = if ui.available_width() > 560.0 {
+                236.0
+            } else {
+                0.0
+            };
             let left_w = ui.available_width() - right_w - if right_w > 0.0 { 16.0 } else { 0.0 };
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
-                ui.allocate_ui_with_layout(vec2(left_w, 84.0), Layout::top_down(Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(text(l.tr("Будет очищено", "Will be cleaned"), 12.0, p.t3));
-                    ui.label(
-                        mono(fmt_size(ru, sel_shown), 34.0, if t.sel_bytes > 0 { p.acc } else { p.t2 })
-                            .family(theme::semi()),
-                    );
-                    let more = if t.listed_bytes > 0 {
-                        format!(
-                            " · {} {}",
-                            fmt_size(ru, t.listed_bytes),
-                            l.tr("крупных файлов — выбираете сами", "in big files — you choose")
-                        )
-                    } else {
-                        String::new()
-                    };
-                    ui.label(text(
-                        format!(
-                            "{} {} {}{more}",
-                            l.tr("из", "of"),
-                            fmt_size(ru, found_shown),
-                            l.tr("найденного", "found")
-                        ),
-                        12.5,
-                        p.t2,
-                    ));
-                });
-                if right_w > 0.0 {
-                    ui.allocate_ui_with_layout(vec2(right_w, 84.0), Layout::top_down(Align::Min), |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(left_w, 84.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        for tr in TRUSTS {
-                            if let Some(c) = legend_row(ui, &p, l, tr, &t, right_w) {
-                                toggle_level = Some(c);
+                        ui.label(text(l.tr("Будет очищено", "Will be cleaned"), 12.0, p.t3));
+                        ui.label(
+                            mono(
+                                fmt_size(ru, sel_shown),
+                                34.0,
+                                if t.sel_bytes > 0 { p.acc } else { p.t2 },
+                            )
+                            .family(theme::semi()),
+                        );
+                        let more = if t.listed_bytes > 0 {
+                            format!(
+                                " · {} {}",
+                                fmt_size(ru, t.listed_bytes),
+                                l.tr(
+                                    "крупных файлов — выбираете сами",
+                                    "in big files — you choose"
+                                )
+                            )
+                        } else {
+                            String::new()
+                        };
+                        ui.label(text(
+                            format!(
+                                "{} {} {}{more}",
+                                l.tr("из", "of"),
+                                fmt_size(ru, found_shown),
+                                l.tr("найденного", "found")
+                            ),
+                            12.5,
+                            p.t2,
+                        ));
+                    },
+                );
+                if right_w > 0.0 {
+                    ui.allocate_ui_with_layout(
+                        vec2(right_w, 84.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for tr in TRUSTS {
+                                if let Some(c) = legend_row(ui, &p, l, tr, &t, right_w) {
+                                    toggle_level = Some(c);
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 }
             });
             ui.add_space(8.0);
@@ -244,9 +269,14 @@ impl App {
             let pt = ui.painter();
             pt.rect_filled(bar, CornerRadius::same(4), p.bg3);
             let mut x = bar.left();
-            for (w, c) in [(s1, p.acc), (s2, alpha(p.hi, 0.35)), (s3, alpha(p.me, 0.35))] {
+            for (w, c) in [
+                (s1, p.acc),
+                (s2, alpha(p.hi, 0.35)),
+                (s3, alpha(p.me, 0.35)),
+            ] {
                 if w > 0.5 {
-                    let r = Rect::from_min_size(pos2(x, bar.top()), vec2(w.min(bar.right() - x), 8.0));
+                    let r =
+                        Rect::from_min_size(pos2(x, bar.top()), vec2(w.min(bar.right() - x), 8.0));
                     pt.rect_filled(r, CornerRadius::same(4), c);
                     x += w;
                 }
@@ -271,11 +301,23 @@ impl App {
                     set_preset = Some([Preset::Safe, Preset::Plus, Preset::All, Preset::None][i]);
                 }
                 let hint = match preset {
-                    Some(Preset::Safe) => l.tr("Только то, что Windows и программы создадут заново.", "Only what Windows and apps recreate on their own."),
-                    Some(Preset::Plus) => l.tr("И то, что стоит посмотреть. Крупные файлы — вручную.", "Plus what is worth a look. Big files stay manual."),
-                    Some(Preset::All) => l.tr("Всё, что можно выбрать, включая показанные крупные файлы.", "Everything selectable, including the listed big files."),
+                    Some(Preset::Safe) => l.tr(
+                        "Только то, что Windows и программы создадут заново.",
+                        "Only what Windows and apps recreate on their own.",
+                    ),
+                    Some(Preset::Plus) => l.tr(
+                        "И то, что стоит посмотреть. Крупные файлы — вручную.",
+                        "Plus what is worth a look. Big files stay manual.",
+                    ),
+                    Some(Preset::All) => l.tr(
+                        "Всё, что можно выбрать, включая показанные крупные файлы.",
+                        "Everything selectable, including the listed big files.",
+                    ),
                     Some(Preset::None) => l.tr("Ничего не выбрано.", "Nothing selected."),
-                    None => l.tr("Свой выбор — вы отметили вручную.", "Custom selection — you ticked by hand."),
+                    None => l.tr(
+                        "Свой выбор — вы отметили вручную.",
+                        "Custom selection — you ticked by hand.",
+                    ),
                 };
                 ui.label(text(hint, 12.0, p.t3));
             });
@@ -304,10 +346,26 @@ impl App {
 
         // Filter chips + search + sort (never overlapping: the search drops to its own row).
         let chips: [(Option<Trust>, &str, Option<usize>); 4] = [
-            (None, l.tr("Все", "All"), Some(self.rows.iter().filter(|r| r.stats.bytes > 0).count())),
-            (Some(Trust::High), widgets::trust_name(l, Trust::High), Some(self.level_rows(Trust::High))),
-            (Some(Trust::Medium), widgets::trust_name(l, Trust::Medium), Some(self.level_rows(Trust::Medium))),
-            (Some(Trust::Low), widgets::trust_name(l, Trust::Low), Some(self.level_rows(Trust::Low))),
+            (
+                None,
+                l.tr("Все", "All"),
+                Some(self.rows.iter().filter(|r| r.stats.bytes > 0).count()),
+            ),
+            (
+                Some(Trust::High),
+                widgets::trust_name(l, Trust::High),
+                Some(self.level_rows(Trust::High)),
+            ),
+            (
+                Some(Trust::Medium),
+                widgets::trust_name(l, Trust::Medium),
+                Some(self.level_rows(Trust::Medium)),
+            ),
+            (
+                Some(Trust::Low),
+                widgets::trust_name(l, Trust::Low),
+                Some(self.level_rows(Trust::Low)),
+            ),
         ];
         let chips_w: f32 = chips
             .iter()
@@ -326,17 +384,33 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (f, name, c) in chips {
-                let r = widgets::chip(ui, &p, name, c, self.filter == f, f.map(|t| p.trust_color(t)));
+                let r = widgets::chip(
+                    ui,
+                    &p,
+                    name,
+                    c,
+                    self.filter == f,
+                    f.map(|t| p.trust_color(t)),
+                );
                 if r.clicked() {
                     self.filter = f;
                 }
             }
-            let hb = widgets::icon_button(ui, &p, Icon::Help, l.tr("Что означают уровни?", "What do the levels mean?"));
+            let hb = widgets::icon_button(
+                ui,
+                &p,
+                Icon::Help,
+                l.tr("Что означают уровни?", "What do the levels mean?"),
+            );
             egui::Popup::menu(&hb)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.set_width(400.0);
-                    ui.label(semi(l.tr("Что значат уровни", "What the levels mean"), 13.0, p.t1));
+                    ui.label(semi(
+                        l.tr("Что значат уровни", "What the levels mean"),
+                        13.0,
+                        p.t1,
+                    ));
                     ui.add_space(4.0);
                     legend_ui(ui, &p, l);
                 });
@@ -348,7 +422,14 @@ impl App {
                 if self.search_open || !self.search.is_empty() {
                     field_below = true;
                 }
-                if widgets::icon_button(ui, &p, Icon::Search, l.tr("Поиск (Ctrl+F)", "Search (Ctrl+F)")).clicked() {
+                if widgets::icon_button(
+                    ui,
+                    &p,
+                    Icon::Search,
+                    l.tr("Поиск (Ctrl+F)", "Search (Ctrl+F)"),
+                )
+                .clicked()
+                {
                     self.search_open = !self.search_open;
                 }
             }
@@ -359,7 +440,10 @@ impl App {
             self.search_ui(ui, ui.available_width());
         }
         if self.sort != Sort::SizeDesc
-            || ui.ctx().data(|d| d.get_temp::<Sort>(egui::Id::NULL.with("sorted"))) != Some(self.sort)
+            || ui
+                .ctx()
+                .data(|d| d.get_temp::<Sort>(egui::Id::NULL.with("sorted")))
+                != Some(self.sort)
         {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::NULL.with("sorted"), self.sort));
@@ -374,22 +458,40 @@ impl App {
                 let r = &self.rows[i];
                 !self.row_visible(i, &needle)
                     && r.stats.bytes > 0
-                    && if select::is_listed(r) { select::file_selection(r).1 > 0 } else { r.on }
+                    && if select::is_listed(r) {
+                        select::file_selection(r).1 > 0
+                    } else {
+                        r.on
+                    }
             })
             .count();
         if hidden_sel > 0 {
             let msg = format!(
                 "{} {hidden_sel} {}",
-                l.tr("Ещё выбрано, но скрыто фильтром:", "Also selected but hidden by the filter:"),
+                l.tr(
+                    "Ещё выбрано, но скрыто фильтром:",
+                    "Also selected but hidden by the filter:"
+                ),
                 l.tr("кат.", "cat.")
             );
-            if strip(ui, &p, Icon::Info, &msg, p.acc, Some(l.tr("Показать всё", "Show all"))) {
+            if strip(
+                ui,
+                &p,
+                Icon::Info,
+                &msg,
+                p.acc,
+                Some(l.tr("Показать всё", "Show all")),
+            ) {
                 self.filter = None;
                 self.search.clear();
             }
             ui.add_space(8.0);
         }
-        if self.rows.iter().any(|r| r.on && matches!(r.cat.special, Special::RecycleBin(_))) {
+        if self
+            .rows
+            .iter()
+            .any(|r| r.on && matches!(r.cat.special, Special::RecycleBin(_)))
+        {
             strip(
                 ui,
                 &p,
@@ -408,7 +510,13 @@ impl App {
                 ui,
                 &p,
                 Icon::Info,
-                &format!("{} {m}.", l.tr("Выбраны файлы уровня «Проверьте».", "Files marked “Review” are selected.")),
+                &format!(
+                    "{} {m}.",
+                    l.tr(
+                        "Выбраны файлы уровня «Проверьте».",
+                        "Files marked “Review” are selected."
+                    )
+                ),
                 if danger { p.lo } else { p.me },
                 None,
             );
@@ -434,13 +542,26 @@ impl App {
     fn search_ui(&mut self, ui: &mut Ui, w: f32) {
         let (p, l) = (self.p, self.l());
         if !self.search_open && self.search.is_empty() {
-            if widgets::icon_button(ui, &p, Icon::Search, l.tr("Поиск (Ctrl+F)", "Search (Ctrl+F)")).clicked() {
+            if widgets::icon_button(
+                ui,
+                &p,
+                Icon::Search,
+                l.tr("Поиск (Ctrl+F)", "Search (Ctrl+F)"),
+            )
+            .clicked()
+            {
                 self.search_open = true;
             }
             return;
         }
         let mut q = std::mem::take(&mut self.search);
-        let r = widgets::field(ui, &p, &mut q, l.tr("Поиск по списку", "Search the list"), w);
+        let r = widgets::field(
+            ui,
+            &p,
+            &mut q,
+            l.tr("Поиск по списку", "Search the list"),
+            w,
+        );
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && r.has_focus() {
             q.clear();
             self.search_open = false;
@@ -487,7 +608,9 @@ impl App {
             let tickable: Vec<usize> = idxs
                 .iter()
                 .copied()
-                .filter(|&i| !select::is_listed(&self.rows[i]) && self.rows[i].cat.trust != Trust::Low)
+                .filter(|&i| {
+                    !select::is_listed(&self.rows[i]) && self.rows[i].cat.trust != Trust::Low
+                })
                 .collect();
             let on_n = tickable.iter().filter(|&&i| self.rows[i].on).count();
             let state = if tickable.is_empty() {
@@ -499,11 +622,15 @@ impl App {
             } else {
                 Some(Check::Off)
             };
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::GROUP_H), Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), theme::GROUP_H), Sense::hover());
             if let Some(st) = state {
                 let mut toggled = false;
                 ui.scope_builder(
-                    egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + vec2(8.0, 1.0), vec2(32.0, 32.0))),
+                    egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                        rect.min + vec2(8.0, 1.0),
+                        vec2(32.0, 32.0),
+                    )),
                     |ui| toggled = widgets::checkbox(ui, &p, st, false),
                 );
                 if toggled {
@@ -518,7 +645,11 @@ impl App {
             let name = group_name(l, g);
             let gal = pt.layout_no_wrap(name.to_owned(), FontId::new(12.5, theme::semi()), p.t2);
             let gw = gal.size().x;
-            pt.galley(pos2(rect.left() + 48.0, rect.center().y - gal.size().y / 2.0), gal, p.t2);
+            pt.galley(
+                pos2(rect.left() + 48.0, rect.center().y - gal.size().y / 2.0),
+                gal,
+                p.t2,
+            );
             pt.text(
                 pos2(rect.left() + 48.0 + gw + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -550,17 +681,30 @@ impl App {
             let (t, s) = if all_zero {
                 (
                     l.tr("Чисто — удалять нечего", "All clean — nothing to delete"),
-                    l.tr("Ничего лишнего не найдено.", "Nothing unnecessary was found."),
+                    l.tr(
+                        "Ничего лишнего не найдено.",
+                        "Nothing unnecessary was found.",
+                    ),
                 )
             } else {
                 (
                     l.tr("Ничего не найдено", "Nothing found"),
-                    l.tr("Попробуйте другой фильтр или поиск.", "Try another filter or search."),
+                    l.tr(
+                        "Попробуйте другой фильтр или поиск.",
+                        "Try another filter or search.",
+                    ),
                 )
             };
             self.empty_state(ui, t, s);
             if !all_zero
-                && button(ui, &p, l.tr("Сбросить фильтр и поиск", "Reset filter and search"), Kind::Secondary, Btn::default()).clicked()
+                && button(
+                    ui,
+                    &p,
+                    l.tr("Сбросить фильтр и поиск", "Reset filter and search"),
+                    Kind::Secondary,
+                    Btn::default(),
+                )
+                .clicked()
             {
                 self.filter = None;
                 self.search.clear();
@@ -600,15 +744,21 @@ impl App {
         let r = &self.rows[i];
         if select::is_listed(r) {
             return (
-                l.tr("Крупные файлы: откройте список и отметьте нужные", "Big files: open the list and tick what you want")
-                    .to_owned(),
+                l.tr(
+                    "Крупные файлы: откройте список и отметьте нужные",
+                    "Big files: open the list and tick what you want",
+                )
+                .to_owned(),
                 p.t3,
             );
         }
         if matches!(r.cat.special, Special::RecycleBin(_)) {
             return (
-                l.tr("Очищается безвозвратно — вернуть нельзя", "Emptied for good — cannot be undone")
-                    .to_owned(),
+                l.tr(
+                    "Очищается безвозвратно — вернуть нельзя",
+                    "Emptied for good — cannot be undone",
+                )
+                .to_owned(),
                 p.lo,
             );
         }
@@ -620,11 +770,18 @@ impl App {
         let (title, (desc, desc_col)) = (self.cat_title(&self.rows[i].cat), self.row_desc(i));
         let (icon, trust, bytes, open, loading) = {
             let r = &self.rows[i];
-            (cat_icon(&r.cat), r.cat.trust, r.stats.bytes, r.open, r.loading)
+            (
+                cat_icon(&r.cat),
+                r.cat.trust,
+                r.stats.bytes,
+                r.open,
+                r.loading,
+            )
         };
         let review = select::is_listed(&self.rows[i]);
         let state = self.row_state(i);
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW_H), Sense::click());
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW_H), Sense::click());
         let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::T_HOVER);
         let w = rect.width();
         let pt = ui.painter();
@@ -635,7 +792,13 @@ impl App {
             Stroke::new(1.0, if open { p.line2 } else { p.line }),
             StrokeKind::Inside,
         );
-        icons::draw(pt, icon, pos2(rect.left() + 56.0, rect.center().y), 20.0, p.t2);
+        icons::draw(
+            pt,
+            icon,
+            pos2(rect.left() + 56.0, rect.center().y),
+            20.0,
+            p.t2,
+        );
         let right = rect.right() - 12.0;
         // chevron
         let rot = anim(ui.ctx(), resp.id.with("o"), open, theme::T_EXPAND);
@@ -663,7 +826,10 @@ impl App {
         let mut text_right = size_right - 78.0;
         if w >= 700.0 {
             let share = bytes as f32 / total.max(1) as f32;
-            let bar = Rect::from_min_size(pos2(size_right - 78.0 - 56.0, rect.center().y - 2.0), vec2(56.0, 4.0));
+            let bar = Rect::from_min_size(
+                pos2(size_right - 78.0 - 56.0, rect.center().y - 2.0),
+                vec2(56.0, 4.0),
+            );
             pt.rect_filled(bar, CornerRadius::same(2), p.bg3);
             pt.rect_filled(
                 Rect::from_min_size(bar.min, vec2((bar.width() * share).max(2.0), 4.0)),
@@ -679,8 +845,20 @@ impl App {
         let title = widgets::ellipsize(ui, &title, &tf, max_w);
         let desc = widgets::ellipsize(ui, &desc, &df, max_w);
         let pt = ui.painter();
-        pt.text(pos2(tx, rect.center().y - 8.5), Align2::LEFT_CENTER, title, tf, p.t1);
-        pt.text(pos2(tx, rect.center().y + 9.0), Align2::LEFT_CENTER, desc, df, desc_col);
+        pt.text(
+            pos2(tx, rect.center().y - 8.5),
+            Align2::LEFT_CENTER,
+            title,
+            tf,
+            p.t1,
+        );
+        pt.text(
+            pos2(tx, rect.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            desc,
+            df,
+            desc_col,
+        );
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(Rect::from_min_size(
                 pos2(right - 24.0 - badge_w, rect.center().y - 10.0),
@@ -977,16 +1155,27 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         if t.sel_bytes == 0 {
-                            ui.label(semi(l.tr("Ничего не выбрано", "Nothing selected"), 13.0, p.t1));
+                            ui.label(semi(
+                                l.tr("Ничего не выбрано", "Nothing selected"),
+                                13.0,
+                                p.t1,
+                            ));
                             ui.horizontal(|ui| {
                                 let safe_b = t.safe_bytes;
                                 if safe_b > 0
                                     && button(
                                         ui,
                                         &p,
-                                        &format!("{} {}", l.tr("Выбрать безопасное", "Select the safe ones"), fmt_size(ru, safe_b)),
+                                        &format!(
+                                            "{} {}",
+                                            l.tr("Выбрать безопасное", "Select the safe ones"),
+                                            fmt_size(ru, safe_b)
+                                        ),
                                         Kind::Ghost,
-                                        Btn { compact: true, ..Btn::default() },
+                                        Btn {
+                                            compact: true,
+                                            ..Btn::default()
+                                        },
                                     )
                                     .clicked()
                                 {
@@ -1010,7 +1199,8 @@ impl App {
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = format!("{} {}", l.tr("Очистить", "Clean"), fmt_size(ru, sel_shown));
+                        let label =
+                            format!("{} {}", l.tr("Очистить", "Clean"), fmt_size(ru, sel_shown));
                         let r = button(
                             ui,
                             &p,
@@ -1044,9 +1234,28 @@ fn level_toggle_row(r: &super::Row, t: Trust) -> bool {
     r.cat.trust == t && r.cat.special == Special::None && r.stats.bytes > 0 && t != Trust::Low
 }
 
-fn legend_row(ui: &mut Ui, p: &Pal, l: Lang, t: Trust, tot: &select::Totals, w: f32) -> Option<Trust> {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), if t == Trust::Low { Sense::hover() } else { Sense::click() });
-    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered() && t != Trust::Low, theme::T_HOVER);
+fn legend_row(
+    ui: &mut Ui,
+    p: &Pal,
+    l: Lang,
+    t: Trust,
+    tot: &select::Totals,
+    w: f32,
+) -> Option<Trust> {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(w, 26.0),
+        if t == Trust::Low {
+            Sense::hover()
+        } else {
+            Sense::click()
+        },
+    );
+    let h = anim(
+        ui.ctx(),
+        resp.id.with("h"),
+        resp.hovered() && t != Trust::Low,
+        theme::T_HOVER,
+    );
     let pt = ui.painter();
     pt.rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, h));
     widgets::trust_glyph(pt, p, pos2(rect.left() + 13.0, rect.center().y), 12.0, t);
@@ -1108,7 +1317,11 @@ pub fn legend_ui(ui: &mut Ui, p: &Pal, l: Lang) {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {
                     ui.label(semi(widgets::trust_name(l, t), 12.5, p.trust_color(t)));
-                    ui.label(text(format!("· {}", widgets::trust_default(l, t)), 12.0, p.t3));
+                    ui.label(text(
+                        format!("· {}", widgets::trust_default(l, t)),
+                        12.0,
+                        p.t3,
+                    ));
                 });
                 ui.label(text(widgets::trust_meaning(l, t), 12.0, p.t2));
             });
@@ -1136,16 +1349,36 @@ fn strip(ui: &mut Ui, p: &Pal, icon: Icon, msg: &str, col: Color32, action: Opti
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                icons::draw(ui.painter(), icon, ui.cursor().min + vec2(9.0, 11.0), 16.0, col);
+                icons::draw(
+                    ui.painter(),
+                    icon,
+                    ui.cursor().min + vec2(9.0, 11.0),
+                    16.0,
+                    col,
+                );
                 ui.add_space(24.0);
                 let reserve = if action.is_some() { 120.0 } else { 0.0 };
                 let w = (ui.available_width() - reserve).max(80.0);
-                ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(text(msg, 12.5, p.t1)).wrap());
-                });
+                ui.allocate_ui_with_layout(
+                    vec2(w, 0.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(egui::Label::new(text(msg, 12.5, p.t1)).wrap());
+                    },
+                );
                 if let Some(a) = action {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        clicked = button(ui, p, a, Kind::Ghost, Btn { compact: true, ..Btn::default() }).clicked();
+                        clicked = button(
+                            ui,
+                            p,
+                            a,
+                            Kind::Ghost,
+                            Btn {
+                                compact: true,
+                                ..Btn::default()
+                            },
+                        )
+                        .clicked();
                     });
                 }
             });
@@ -1153,10 +1386,20 @@ fn strip(ui: &mut Ui, p: &Pal, icon: Icon, msg: &str, col: Color32, action: Opti
     clicked
 }
 
-fn file_row(ui: &mut Ui, p: &Pal, l: Lang, f: &mut FileRow, open_card: &mut Option<crate::scanner::FileInfo>) {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), theme::FILE_ROW_H), Sense::click());
+fn file_row(
+    ui: &mut Ui,
+    p: &Pal,
+    l: Lang,
+    f: &mut FileRow,
+    open_card: &mut Option<crate::scanner::FileInfo>,
+) {
+    let (rect, r) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::FILE_ROW_H),
+        Sense::click(),
+    );
     let h = anim(ui.ctx(), r.id, r.hovered(), theme::T_HOVER);
-    ui.painter().rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, h));
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, h));
     let cb = Rect::from_min_size(rect.min, vec2(32.0, 32.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(cb), |ui| {
         if widgets::checkbox(ui, p, if f.on { Check::On } else { Check::Off }, false) {
@@ -1167,8 +1410,19 @@ fn file_row(ui: &mut Ui, p: &Pal, l: Lang, f: &mut FileRow, open_card: &mut Opti
     let bw = widgets::badge_width(ui, l, f.trust, narrow);
     let size_x = rect.right() - 12.0 - bw - 8.0;
     let font = FontId::monospace(12.0);
-    let name = widgets::ellipsize_middle(ui, &short_path(&f.info.path), &font, (size_x - 70.0 - rect.left() - 40.0).max(60.0));
-    ui.painter().text(rect.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, name, font, p.t2);
+    let name = widgets::ellipsize_middle(
+        ui,
+        &short_path(&f.info.path),
+        &font,
+        (size_x - 70.0 - rect.left() - 40.0).max(60.0),
+    );
+    ui.painter().text(
+        rect.left_center() + vec2(36.0, 0.0),
+        Align2::LEFT_CENTER,
+        name,
+        font,
+        p.t2,
+    );
     ui.painter().text(
         pos2(size_x, rect.center().y),
         Align2::RIGHT_CENTER,
@@ -1195,16 +1449,42 @@ fn file_row(ui: &mut Ui, p: &Pal, l: Lang, f: &mut FileRow, open_card: &mut Opti
 
 fn reason_text(l: Lang, r: Option<Reason>, t: Trust) -> String {
     let why = match r {
-        Some(Reason::KnownJunk) => l.tr("Известный тип временного файла.", "A known temporary file type."),
-        Some(Reason::ConsensusSafe) => l.tr("Базы известных файлов считают его безопасным.", "Known-file lists consider it safe."),
-        Some(Reason::DbSafe) => l.tr("Одна из баз советует удалить — решаете вы.", "One list suggests deleting it — you decide."),
-        Some(Reason::LearnedSafe) => l.tr("Вы уже удаляли похожие файлы.", "You deleted similar files before."),
-        Some(Reason::LearnedRestored) => l.tr("Вы возвращали такие файлы раньше — осторожнее.", "You restored such files before — be careful."),
+        Some(Reason::KnownJunk) => l.tr(
+            "Известный тип временного файла.",
+            "A known temporary file type.",
+        ),
+        Some(Reason::ConsensusSafe) => l.tr(
+            "Базы известных файлов считают его безопасным.",
+            "Known-file lists consider it safe.",
+        ),
+        Some(Reason::DbSafe) => l.tr(
+            "Одна из баз советует удалить — решаете вы.",
+            "One list suggests deleting it — you decide.",
+        ),
+        Some(Reason::LearnedSafe) => l.tr(
+            "Вы уже удаляли похожие файлы.",
+            "You deleted similar files before.",
+        ),
+        Some(Reason::LearnedRestored) => l.tr(
+            "Вы возвращали такие файлы раньше — осторожнее.",
+            "You restored such files before — be careful.",
+        ),
         Some(Reason::DbUnsafe) => l.tr("База говорит: не удалять.", "A list says: do not delete."),
-        Some(Reason::ProtectedLocation | Reason::ProtectedType) => l.tr("Важный файл — не предлагается к удалению.", "An important file — never offered for deletion."),
-        Some(Reason::Unknown) | None => l.tr("Неизвестный файл — решаете вы.", "An unknown file — you decide."),
+        Some(Reason::ProtectedLocation | Reason::ProtectedType) => l.tr(
+            "Важный файл — не предлагается к удалению.",
+            "An important file — never offered for deletion.",
+        ),
+        Some(Reason::Unknown) | None => l.tr(
+            "Неизвестный файл — решаете вы.",
+            "An unknown file — you decide.",
+        ),
     };
-    format!("{} — {}\n{why}\n{}", widgets::trust_name(l, t), widgets::trust_meaning(l, t), l.tr("Нажмите, чтобы узнать подробнее.", "Click for details."))
+    format!(
+        "{} — {}\n{why}\n{}",
+        widgets::trust_name(l, t),
+        widgets::trust_meaning(l, t),
+        l.tr("Нажмите, чтобы узнать подробнее.", "Click for details.")
+    )
 }
 
 /// Compact 3-up trust illustration for the welcome screen.
@@ -1215,24 +1495,50 @@ pub fn levels_illustration(ui: &mut Ui, p: &Pal, l: Lang, t0: f64) {
     for (i, t) in TRUSTS.into_iter().enumerate() {
         let k = theme::since(ui.ctx(), t0 + 0.12 * i as f64 + 0.1, 0.4);
         let c = Rect::from_min_size(
-            pos2(rect.left() + colw * i as f32 + 6.0, rect.top() + 8.0 * (1.0 - k)),
+            pos2(
+                rect.left() + colw * i as f32 + 6.0,
+                rect.top() + 8.0 * (1.0 - k),
+            ),
             vec2(colw - 12.0, 104.0),
         );
         let pt = ui.painter();
         let col = p.trust_color(t);
-        pt.rect(c, CornerRadius::same(theme::R_CARD), alpha(col, 0.07 * k), Stroke::new(1.0, alpha(col, 0.4 * k)), StrokeKind::Inside);
+        pt.rect(
+            c,
+            CornerRadius::same(theme::R_CARD),
+            alpha(col, 0.07 * k),
+            Stroke::new(1.0, alpha(col, 0.4 * k)),
+            StrokeKind::Inside,
+        );
         widgets::trust_glyph(pt, p, pos2(c.center().x, c.top() + 24.0), 20.0, t);
-        pt.text(pos2(c.center().x, c.top() + 50.0), Align2::CENTER_CENTER, widgets::trust_name(l, t), FontId::new(13.0, theme::semi()), alpha(col, k));
+        pt.text(
+            pos2(c.center().x, c.top() + 50.0),
+            Align2::CENTER_CENTER,
+            widgets::trust_name(l, t),
+            FontId::new(13.0, theme::semi()),
+            alpha(col, k),
+        );
         // A mini checkbox: ticked, empty or locked.
         let b = Rect::from_center_size(pos2(c.center().x, c.top() + 74.0), vec2(14.0, 14.0));
         match t {
             Trust::High => {
                 pt.rect_filled(b, CornerRadius::same(4), alpha(p.acc, k));
-                pt.line_segment([b.center() + vec2(-3.5, 0.0), b.center() + vec2(-1.0, 2.8)], Stroke::new(1.8, alpha(p.acc_t, k)));
-                pt.line_segment([b.center() + vec2(-1.0, 2.8), b.center() + vec2(3.8, -2.6)], Stroke::new(1.8, alpha(p.acc_t, k)));
+                pt.line_segment(
+                    [b.center() + vec2(-3.5, 0.0), b.center() + vec2(-1.0, 2.8)],
+                    Stroke::new(1.8, alpha(p.acc_t, k)),
+                );
+                pt.line_segment(
+                    [b.center() + vec2(-1.0, 2.8), b.center() + vec2(3.8, -2.6)],
+                    Stroke::new(1.8, alpha(p.acc_t, k)),
+                );
             }
             Trust::Medium => {
-                pt.rect_stroke(b, CornerRadius::same(4), Stroke::new(1.5, alpha(p.line2, k)), StrokeKind::Inside);
+                pt.rect_stroke(
+                    b,
+                    CornerRadius::same(4),
+                    Stroke::new(1.5, alpha(p.line2, k)),
+                    StrokeKind::Inside,
+                );
             }
             Trust::Low => {
                 icons::draw(pt, Icon::Lock, b.center(), 14.0, alpha(p.t3, k));

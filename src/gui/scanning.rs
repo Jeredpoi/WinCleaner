@@ -3,7 +3,7 @@
 //! one area after another) blended with the real numbers, so a fast disk never makes
 //! the screen look frozen or skipped.
 
-use super::clean::{group_icon, group_name, group_digits};
+use super::clean::{group_digits, group_icon, group_name};
 use super::icons::{self, Icon};
 use super::theme::{self, Pal, alpha, mix};
 use super::widgets::{self, Btn, Kind, button, mono, semi, text};
@@ -12,8 +12,8 @@ use crate::config::Lang;
 use crate::rules::{Group, Trust};
 use crate::util::fmt_size;
 use eframe::egui::{
-    self, Align, Align2, CornerRadius, FontId, Layout, Rect, Sense, Shape, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    self, Align, Align2, CornerRadius, FontId, Layout, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 
 pub struct Area {
@@ -57,8 +57,7 @@ impl ScanVis {
             .collect();
         let weight = |g: Group| if g == Group::Drive { 3.0f32 } else { 1.0 };
         let total_w: f32 = groups.iter().map(|g| weight(*g)).sum::<f32>().max(1.0);
-        let (lead, unit, fin, min_total) = if std::env::var_os("WINCLEANER_NO_MIN_SCAN").is_some()
-        {
+        let (lead, unit, fin, min_total) = if std::env::var_os("WINCLEANER_NO_MIN_SCAN").is_some() {
             (0.0, 0.0, 0.0, 0.0)
         } else if theme::reduce_motion() {
             (0.2, f64::from(1.6 / total_w), 0.3, theme::MIN_SCAN_REDUCED)
@@ -181,7 +180,9 @@ impl App {
                 .rows
                 .iter()
                 .filter(|r| r.cat.group == a.g)
-                .fold((0u64, 0u64), |(x, y), r| (x + r.stats.bytes, y + r.stats.files));
+                .fold((0u64, 0u64), |(x, y), r| {
+                    (x + r.stats.bytes, y + r.stats.files)
+                });
             if a.done_at.is_some() {
                 b += gb as f64;
                 f += gf as f64;
@@ -204,7 +205,13 @@ impl App {
     }
 
     fn scan_progress(&self, now: f64) -> f32 {
-        let total: f32 = self.scan.areas.iter().map(|a| a.weight).sum::<f32>().max(1.0);
+        let total: f32 = self
+            .scan
+            .areas
+            .iter()
+            .map(|a| a.weight)
+            .sum::<f32>()
+            .max(1.0);
         let mut done = 0.0;
         for a in &self.scan.areas {
             if a.done_at.is_some() {
@@ -241,11 +248,23 @@ impl App {
         match self.scan.areas.iter().find(|a| a.done_at.is_none()) {
             Some(a) if a.active_at.is_some() => {
                 let what = match a.g {
-                    Group::System => l.tr("Читаю временные файлы Windows…", "Reading Windows temp files…"),
+                    Group::System => l.tr(
+                        "Читаю временные файлы Windows…",
+                        "Reading Windows temp files…",
+                    ),
                     Group::Browsers => l.tr("Проверяю кэши браузеров…", "Checking browser caches…"),
-                    Group::Apps => l.tr("Смотрю кэши приложений и игр…", "Looking at app and game caches…"),
-                    Group::Dev => l.tr("Ищу кэши инструментов разработки…", "Looking for developer tool caches…"),
-                    Group::Drive => l.tr("Ищу крупные и забытые файлы по всему диску…", "Looking for big and forgotten files across the drive…"),
+                    Group::Apps => l.tr(
+                        "Смотрю кэши приложений и игр…",
+                        "Looking at app and game caches…",
+                    ),
+                    Group::Dev => l.tr(
+                        "Ищу кэши инструментов разработки…",
+                        "Looking for developer tool caches…",
+                    ),
+                    Group::Drive => l.tr(
+                        "Ищу крупные и забытые файлы по всему диску…",
+                        "Looking for big and forgotten files across the drive…",
+                    ),
                     Group::Rules => l.tr("Применяю правила папок…", "Applying folder rules…"),
                 };
                 what.to_owned()
@@ -288,7 +307,11 @@ impl App {
 
     pub fn scanning_ui(&mut self, ui: &mut Ui, now: f64) {
         let (p, l) = (self.p, self.l());
-        let title = format!("{} {}", l.tr("Сканирование", "Scanning"), self.drive_label());
+        let title = format!(
+            "{} {}",
+            l.tr("Сканирование", "Scanning"),
+            self.drive_label()
+        );
         let items = self.drive_items();
         let sel = self.sel_drive;
         let mut cancel = false;
@@ -301,8 +324,14 @@ impl App {
                 "Read-only. Nothing is changed or deleted.",
             ),
             |ui| {
-                if button(ui, &p, l.tr("Отменить", "Cancel"), Kind::Secondary, Btn::default())
-                    .clicked()
+                if button(
+                    ui,
+                    &p,
+                    l.tr("Отменить", "Cancel"),
+                    Kind::Secondary,
+                    Btn::default(),
+                )
+                .clicked()
                 {
                     cancel = true;
                 }
@@ -320,7 +349,11 @@ impl App {
             self.cancel_scan();
             self.sel_drive = i;
             self.toast(
-                format!("{} {from} {}", l.tr("Сканирование", "Scan of"), l.tr("отменено", "cancelled")),
+                format!(
+                    "{} {from} {}",
+                    l.tr("Сканирование", "Scan of"),
+                    l.tr("отменено", "cancelled")
+                ),
                 now,
             );
             self.start_scan(now);
@@ -337,7 +370,12 @@ impl App {
         let shown_b = widgets::follow(&ctx, id("sb"), tb as f32, 0.25).max(0.0);
         let shown_f = widgets::follow(&ctx, id("sf"), tf as f32, 0.25).max(0.0);
         let frac = widgets::follow(&ctx, id("sp"), self.scan_progress(now), 0.18);
-        let done_n = self.scan.areas.iter().filter(|a| a.done_at.is_some()).count();
+        let done_n = self
+            .scan
+            .areas
+            .iter()
+            .filter(|a| a.done_at.is_some())
+            .count();
         let total_n = self.scan.areas.len();
         let secs = (now - self.scan.t0).max(0.0) as u64;
         let phase = self.scan_phase_text();
@@ -358,7 +396,10 @@ impl App {
                     .filter_map(|a| a.done_at)
                     .map(|d| 1.0 - ((now - d) as f32 / 0.24).clamp(0.0, 1.0))
                     .fold(0.0f32, f32::max);
-                let scale = 1.0 + 0.03 * (pulse * std::f32::consts::PI).sin().abs() * f32::from(u8::from(!reduced));
+                let scale = 1.0
+                    + 0.03
+                        * (pulse * std::f32::consts::PI).sin().abs()
+                        * f32::from(u8::from(!reduced));
                 let working = !(self.scan.all_done() && self.scan.real_done);
                 widgets::ring(ui, &p, rr.center(), 48.0 * scale, 8.0, frac, working);
                 ui.painter().text(
@@ -393,7 +434,13 @@ impl App {
                     paint_bar(ui, &p, bar, frac, now, !reduced);
                     ui.add_space(4.0);
                     let (line, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
-                    icons::draw(ui.painter(), Icon::Folder, pos2(line.left() + 8.0, line.center().y), 14.0, p.t3);
+                    icons::draw(
+                        ui.painter(),
+                        Icon::Folder,
+                        pos2(line.left() + 8.0, line.center().y),
+                        14.0,
+                        p.t3,
+                    );
                     let f = FontId::monospace(12.0);
                     let shown = widgets::ellipsize_middle(ui, &folder, &f, (w - 24.0).max(40.0));
                     ui.painter().text(
@@ -410,7 +457,11 @@ impl App {
                         .unwrap_or_else(|| (phase.clone(), now));
                     let t0 = if prev == phase { t0 } else { now };
                     ctx.data_mut(|d| d.insert_temp(pid, (phase.clone(), t0)));
-                    let a = if reduced { 1.0 } else { ((now - t0) / 0.18).clamp(0.0, 1.0) as f32 };
+                    let a = if reduced {
+                        1.0
+                    } else {
+                        ((now - t0) / 0.18).clamp(0.0, 1.0) as f32
+                    };
                     ui.label(text(phase.clone(), 13.0, alpha(p.t1, a)));
                 });
             });
@@ -422,20 +473,28 @@ impl App {
         let h = (ui.available_height() - 4.0).max(120.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = theme::GAP;
-            ui.allocate_ui_with_layout(vec2((w - theme::GAP) * 0.46, h), Layout::top_down(Align::Min), |ui| {
-                self.areas_card(ui, now);
-            });
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), h), Layout::top_down(Align::Min), |ui| {
-                widgets::card(ui, &p, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(semi(l.tr("Карта находок", "Findings map"), 13.0, p.t1));
-                    ui.add_space(4.0);
-                    let rect = ui
-                        .allocate_space(vec2(ui.available_width(), (h - 64.0).max(100.0)))
-                        .1;
-                    self.treemap(ui, rect, now);
-                });
-            });
+            ui.allocate_ui_with_layout(
+                vec2((w - theme::GAP) * 0.46, h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    self.areas_card(ui, now);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    widgets::card(ui, &p, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(semi(l.tr("Карта находок", "Findings map"), 13.0, p.t1));
+                        ui.add_space(4.0);
+                        let rect = ui
+                            .allocate_space(vec2(ui.available_width(), (h - 64.0).max(100.0)))
+                            .1;
+                        self.treemap(ui, rect, now);
+                    });
+                },
+            );
         });
     }
 
@@ -450,9 +509,12 @@ impl App {
                 let k = if theme::reduce_motion() {
                     1.0
                 } else {
-                    theme::ease_out(((now - self.scan.t0 - 0.3 - 0.04 * i as f64) / 0.3).clamp(0.0, 1.0) as f32)
+                    theme::ease_out(
+                        ((now - self.scan.t0 - 0.3 - 0.04 * i as f64) / 0.3).clamp(0.0, 1.0) as f32,
+                    )
                 };
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
                 let rect = rect.translate(vec2(0.0, 6.0 * (1.0 - k)));
                 let pt = ui.painter();
                 let c = pos2(rect.left() + 14.0, rect.center().y);
@@ -464,11 +526,23 @@ impl App {
                 let _ = files;
                 if let Some(d) = a.done_at {
                     let since = (now - d) as f32;
-                    let flash = if theme::reduce_motion() { 0.0 } else { 1.0 - (since / 0.08).clamp(0.0, 1.0) };
+                    let flash = if theme::reduce_motion() {
+                        0.0
+                    } else {
+                        1.0 - (since / 0.08).clamp(0.0, 1.0)
+                    };
                     pt.rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, flash));
                     // The tick is drawn from 0 to 1 over 220 ms.
-                    let t = if theme::reduce_motion() { 1.0 } else { (since / 0.22).clamp(0.0, 1.0) };
-                    let (p0, p1, p2) = (c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0), c + vec2(5.5, -3.5));
+                    let t = if theme::reduce_motion() {
+                        1.0
+                    } else {
+                        (since / 0.22).clamp(0.0, 1.0)
+                    };
+                    let (p0, p1, p2) = (
+                        c + vec2(-5.0, 0.5),
+                        c + vec2(-1.5, 4.0),
+                        c + vec2(5.5, -3.5),
+                    );
                     let first = (t * 2.0).min(1.0);
                     let second = (t * 2.0 - 1.0).max(0.0);
                     let mut pts = vec![p0, p0 + (p1 - p0) * first];
@@ -482,13 +556,26 @@ impl App {
                 } else {
                     pt.circle_stroke(c, 5.5, Stroke::new(1.5, alpha(p.line2, k)));
                 }
-                icons::draw(pt, group_icon(a.g), pos2(rect.left() + 42.0, rect.center().y), 18.0, alpha(p.t2, k));
+                icons::draw(
+                    pt,
+                    group_icon(a.g),
+                    pos2(rect.left() + 42.0, rect.center().y),
+                    18.0,
+                    alpha(p.t2, k),
+                );
                 pt.text(
                     pos2(rect.left() + 60.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     group_name(l, a.g),
                     FontId::new(13.0, egui::FontFamily::Proportional),
-                    alpha(if a.done_at.is_some() || a.active_at.is_some() { p.t1 } else { p.t3 }, k),
+                    alpha(
+                        if a.done_at.is_some() || a.active_at.is_some() {
+                            p.t1
+                        } else {
+                            p.t3
+                        },
+                        k,
+                    ),
                 );
                 let (txt, col, font) = if let Some(d) = a.done_at {
                     let up = theme::ease_out(((now - d) as f32 / 0.4).clamp(0.0, 1.0));
@@ -498,11 +585,25 @@ impl App {
                         FontId::monospace(12.0),
                     )
                 } else if a.active_at.is_some() {
-                    (l.tr("сканирую…", "scanning…").to_owned(), p.acc, FontId::new(12.0, egui::FontFamily::Proportional))
+                    (
+                        l.tr("сканирую…", "scanning…").to_owned(),
+                        p.acc,
+                        FontId::new(12.0, egui::FontFamily::Proportional),
+                    )
                 } else {
-                    (l.tr("в очереди", "queued").to_owned(), p.t3, FontId::new(12.0, egui::FontFamily::Proportional))
+                    (
+                        l.tr("в очереди", "queued").to_owned(),
+                        p.t3,
+                        FontId::new(12.0, egui::FontFamily::Proportional),
+                    )
                 };
-                pt.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, txt, font, alpha(col, k));
+                pt.text(
+                    pos2(rect.right() - 10.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    txt,
+                    font,
+                    alpha(col, k),
+                );
                 // Trust dot of the area: green if everything found there is safe.
                 let _ = Trust::High;
             }
@@ -544,16 +645,41 @@ impl App {
         items.sort_by_key(|x| std::cmp::Reverse(x.1));
         if items.is_empty() {
             // Empty map: dashed placeholders "waiting for findings".
-            let shift = if theme::reduce_motion() { 0.0 } else { now as f32 * 30.0 };
-            let ph = [(0.0, 0.0, 0.6, 0.55), (0.6, 0.0, 0.4, 0.3), (0.6, 0.3, 0.4, 0.25), (0.0, 0.55, 0.35, 0.45), (0.35, 0.55, 0.65, 0.45)];
+            let shift = if theme::reduce_motion() {
+                0.0
+            } else {
+                now as f32 * 30.0
+            };
+            let ph = [
+                (0.0, 0.0, 0.6, 0.55),
+                (0.6, 0.0, 0.4, 0.3),
+                (0.6, 0.3, 0.4, 0.25),
+                (0.0, 0.55, 0.35, 0.45),
+                (0.35, 0.55, 0.65, 0.45),
+            ];
             for (x, y, w, h) in ph {
                 let r = Rect::from_min_size(
-                    pos2(rect.left() + rect.width() * x, rect.top() + rect.height() * y),
+                    pos2(
+                        rect.left() + rect.width() * x,
+                        rect.top() + rect.height() * y,
+                    ),
                     vec2(rect.width() * w, rect.height() * h),
                 )
                 .shrink(3.0);
-                let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-                for s in Shape::dashed_line_with_offset(&pts, Stroke::new(1.0, alpha(p.line2, 0.8)), &[5.0], &[5.0], shift) {
+                let pts = [
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                    r.left_top(),
+                ];
+                for s in Shape::dashed_line_with_offset(
+                    &pts,
+                    Stroke::new(1.0, alpha(p.line2, 0.8)),
+                    &[5.0],
+                    &[5.0],
+                    shift,
+                ) {
                     ui.painter().add(s);
                 }
             }
@@ -606,8 +732,20 @@ impl App {
             );
             if c.width() > 70.0 && c.height() > 34.0 && k > 0.7 {
                 let clip = ui.painter().with_clip_rect(c.shrink(4.0));
-                clip.text(c.min + vec2(8.0, 8.0), Align2::LEFT_TOP, self.cat_title(&r.cat), FontId::new(12.0, theme::semi()), p.t1);
-                clip.text(c.min + vec2(8.0, 24.0), Align2::LEFT_TOP, fmt_size(l == Lang::Ru, *b), FontId::monospace(11.5), p.t2);
+                clip.text(
+                    c.min + vec2(8.0, 8.0),
+                    Align2::LEFT_TOP,
+                    self.cat_title(&r.cat),
+                    FontId::new(12.0, theme::semi()),
+                    p.t1,
+                );
+                clip.text(
+                    c.min + vec2(8.0, 24.0),
+                    Align2::LEFT_TOP,
+                    fmt_size(l == Lang::Ru, *b),
+                    FontId::monospace(11.5),
+                    p.t2,
+                );
             }
         }
     }

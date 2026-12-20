@@ -2,11 +2,13 @@
 //! select the results → what Clean does → journal and rules). Next / Back / Skip; it can
 //! be replayed from Settings through [`App::restart_tour`].
 
+use super::App;
 use super::results::legend_ui;
 use super::theme::{self, alpha};
 use super::widgets::{self, Btn, Kind, button, semi, text};
-use super::App;
-use eframe::egui::{self, Align, Align2, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{
+    self, Align, Align2, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+};
 
 #[derive(Default)]
 pub struct Tour {
@@ -78,8 +80,8 @@ impl App {
                 anchor: Some("clean_btn"),
                 title: l.tr("Что делает «Очистить»", "What “Clean” does"),
                 body: l.tr(
-                    "Безопасное стирается, а спорное уходит в карантин — оттуда файлы можно вернуть из Журнала. Корзина Windows очищается безвозвратно, поэтому по умолчанию не отмечена.",
-                    "Safe items are erased; uncertain ones go to quarantine, where the Journal can restore them. The Windows Recycle Bin is emptied for good, so it is not ticked by default.",
+                    "Выбранное уходит в Корзину — оттуда файлы можно вернуть. Сама Корзина Windows очищается безвозвратно, поэтому по умолчанию не отмечена.",
+                    "What you select goes to the Recycle Bin, where it can be restored. The Windows Recycle Bin itself is emptied for good, so it is not ticked by default.",
                 ),
                 legend: false,
             },
@@ -118,13 +120,45 @@ impl App {
                 let hole = target.map(|r| r.expand(6.0));
                 match hole {
                     Some(h) => {
-                        pt.rect_filled(Rect::from_min_max(screen.min, pos2(screen.max.x, h.top())), 0.0, dim);
-                        pt.rect_filled(Rect::from_min_max(pos2(screen.min.x, h.bottom()), screen.max), 0.0, dim);
-                        pt.rect_filled(Rect::from_min_max(pos2(screen.min.x, h.top()), pos2(h.left(), h.bottom())), 0.0, dim);
-                        pt.rect_filled(Rect::from_min_max(pos2(h.right(), h.top()), pos2(screen.max.x, h.bottom())), 0.0, dim);
-                        let pulse = if theme::reduce_motion() { 0.0 } else { ((now * 2.4).sin() as f32 * 0.5 + 0.5) * 3.0 };
-                        pt.rect_stroke(h.expand(pulse * 0.4), CornerRadius::same(10), Stroke::new(2.0, alpha(p.acc, k)), StrokeKind::Outside);
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                        pt.rect_filled(
+                            Rect::from_min_max(screen.min, pos2(screen.max.x, h.top())),
+                            0.0,
+                            dim,
+                        );
+                        pt.rect_filled(
+                            Rect::from_min_max(pos2(screen.min.x, h.bottom()), screen.max),
+                            0.0,
+                            dim,
+                        );
+                        pt.rect_filled(
+                            Rect::from_min_max(
+                                pos2(screen.min.x, h.top()),
+                                pos2(h.left(), h.bottom()),
+                            ),
+                            0.0,
+                            dim,
+                        );
+                        pt.rect_filled(
+                            Rect::from_min_max(
+                                pos2(h.right(), h.top()),
+                                pos2(screen.max.x, h.bottom()),
+                            ),
+                            0.0,
+                            dim,
+                        );
+                        let pulse = if theme::reduce_motion() {
+                            0.0
+                        } else {
+                            ((now * 2.4).sin() as f32 * 0.5 + 0.5) * 3.0
+                        };
+                        pt.rect_stroke(
+                            h.expand(pulse * 0.4),
+                            CornerRadius::same(10),
+                            Stroke::new(2.0, alpha(p.acc, k)),
+                            StrokeKind::Outside,
+                        );
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(33));
                     }
                     None => {
                         pt.rect_filled(screen, 0.0, dim);
@@ -135,12 +169,26 @@ impl App {
                 let est_h = if st.legend { 330.0 } else { 220.0 };
                 let slide = 12.0 * (1.0 - k);
                 let pos = match hole {
-                    Some(h) if h.left() < 230.0 && h.width() < 240.0 => pos2(h.right() + 16.0, (h.center().y - 60.0).max(screen.top() + 16.0)),
-                    Some(h) if h.bottom() + est_h + 24.0 < screen.bottom() => pos2(h.left().max(screen.left() + 16.0), h.bottom() + 16.0),
-                    Some(h) => pos2(h.right().min(screen.right() - 16.0) - w, (h.top() - est_h - 16.0).max(screen.top() + 16.0)),
+                    Some(h) if h.left() < 230.0 && h.width() < 240.0 => pos2(
+                        h.right() + 16.0,
+                        (h.center().y - 60.0).max(screen.top() + 16.0),
+                    ),
+                    Some(h) if h.bottom() + est_h + 24.0 < screen.bottom() => {
+                        pos2(h.left().max(screen.left() + 16.0), h.bottom() + 16.0)
+                    }
+                    Some(h) => pos2(
+                        h.right().min(screen.right() - 16.0) - w,
+                        (h.top() - est_h - 16.0).max(screen.top() + 16.0),
+                    ),
                     None => pos2(screen.center().x - w / 2.0, screen.center().y - est_h / 2.0),
                 };
-                let pos = pos2(pos.x.clamp(screen.left() + 16.0, (screen.right() - w - 16.0).max(screen.left() + 16.0)), pos.y + slide);
+                let pos = pos2(
+                    pos.x.clamp(
+                        screen.left() + 16.0,
+                        (screen.right() - w - 16.0).max(screen.left() + 16.0),
+                    ),
+                    pos.y + slide,
+                );
                 let area = egui::Area::new(egui::Id::NULL.with("tour_card"))
                     .order(egui::Order::Tooltip)
                     .fixed_pos(pos);
@@ -154,7 +202,16 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(w - 36.0);
                             ui.spacing_mut().item_spacing.y = 6.0;
-                            ui.label(text(format!("{} {} {}", l.tr("Шаг", "Step"), step + 1, format_args!("{} {STEPS}", l.tr("из", "of"))), 11.5, p.acc));
+                            ui.label(text(
+                                format!(
+                                    "{} {} {}",
+                                    l.tr("Шаг", "Step"),
+                                    step + 1,
+                                    format_args!("{} {STEPS}", l.tr("из", "of"))
+                                ),
+                                11.5,
+                                p.acc,
+                            ));
                             ui.label(semi(st.title, 16.0, p.t1));
                             ui.label(text(st.body, 13.0, p.t2));
                             if st.legend {
@@ -165,18 +222,53 @@ impl App {
                             ui.horizontal(|ui| {
                                 // Progress dots.
                                 for i in 0..STEPS {
-                                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 12.0), Sense::hover());
-                                    ui.painter().circle_filled(r.center(), if i == step { 3.5 } else { 2.5 }, if i == step { p.acc } else { p.line2 });
+                                    let (r, _) =
+                                        ui.allocate_exact_size(vec2(10.0, 12.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        r.center(),
+                                        if i == step { 3.5 } else { 2.5 },
+                                        if i == step { p.acc } else { p.line2 },
+                                    );
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let last = step + 1 == STEPS;
-                                    if button(ui, &p, if last { l.tr("Готово", "Done") } else { l.tr("Далее", "Next") }, Kind::Primary, Btn::default()).clicked() {
+                                    if button(
+                                        ui,
+                                        &p,
+                                        if last {
+                                            l.tr("Готово", "Done")
+                                        } else {
+                                            l.tr("Далее", "Next")
+                                        },
+                                        Kind::Primary,
+                                        Btn::default(),
+                                    )
+                                    .clicked()
+                                    {
                                         action = Some(1);
                                     }
-                                    if step > 0 && button(ui, &p, l.tr("Назад", "Back"), Kind::Ghost, Btn::default()).clicked() {
+                                    if step > 0
+                                        && button(
+                                            ui,
+                                            &p,
+                                            l.tr("Назад", "Back"),
+                                            Kind::Ghost,
+                                            Btn::default(),
+                                        )
+                                        .clicked()
+                                    {
                                         action = Some(-1);
                                     }
-                                    if !last && button(ui, &p, l.tr("Пропустить", "Skip"), Kind::Ghost, Btn::default()).clicked() {
+                                    if !last
+                                        && button(
+                                            ui,
+                                            &p,
+                                            l.tr("Пропустить", "Skip"),
+                                            Kind::Ghost,
+                                            Btn::default(),
+                                        )
+                                        .clicked()
+                                    {
                                         action = Some(0);
                                     }
                                 });

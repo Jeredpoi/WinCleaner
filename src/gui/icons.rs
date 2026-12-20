@@ -122,7 +122,11 @@ fn shapes(i: Icon) -> &'static [Sh] {
         Icon::Search => &[Circle(11.0, 11.0, 6.5), Path("M16 16l4.5 4.5")],
         Icon::Plus => &[Path("M12 5v14M5 12h14")],
         Icon::Close => &[Path("M6 6l12 12M18 6L6 18")],
-        Icon::Info => &[Circle(12.0, 12.0, 8.5), Path("M12 11v5.5"), Dot(12.0, 7.9, 0.9)],
+        Icon::Info => &[
+            Circle(12.0, 12.0, 8.5),
+            Path("M12 11v5.5"),
+            Dot(12.0, 7.9, 0.9),
+        ],
         Icon::ChevronDown => &[Path("M6 9.5l6 6 6-6")],
         Icon::Help => &[
             Circle(12.0, 12.0, 8.5),

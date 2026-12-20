@@ -185,6 +185,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn row(id: &str, trust: Trust, special: Special, bytes: u64) -> Row {
+        let on = trust == Trust::High && matches!(special, Special::None);
         Row {
             cat: Category {
                 id: id.into(),
@@ -196,7 +197,7 @@ mod tests {
                 targets: vec![],
             },
             stats: Stats { bytes, files: 2 },
-            on: trust == Trust::High && special == Special::None,
+            on,
             open: false,
             scanned: true,
             places: None,

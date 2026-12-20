@@ -47,7 +47,10 @@ impl App {
                         l.tr("Автозапуск", "Autostart"),
                         l.tr("Тихая проверка при входе", "A quiet check at sign-in"),
                     ),
-                    (l.tr("Базы знаний", "Knowledge bases"), l.tr("Подсказки по файлам", "Hints about files")),
+                    (
+                        l.tr("Базы знаний", "Knowledge bases"),
+                        l.tr("Подсказки по файлам", "Hints about files"),
+                    ),
                     (
                         l.tr("Первая очистка", "First cleaning"),
                         l.tr("И короткий тур", "And a short tour"),

@@ -6,8 +6,8 @@ mod clean;
 mod icons;
 mod journal;
 mod onboarding;
-mod rules_page;
 mod results;
+mod rules_page;
 mod scanning;
 mod select;
 mod settings;
@@ -749,16 +749,12 @@ impl eframe::App for App {
             .show(ui, |ui| self.sidebar(ui, now));
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(p.bg1)
-                    .inner_margin(egui::Margin {
-                        left: theme::PAD as i8,
-                        right: theme::PAD as i8,
-                        top: 28,
-                        bottom: theme::PAD as i8,
-                    }),
-            )
+            .frame(egui::Frame::new().fill(p.bg1).inner_margin(egui::Margin {
+                left: theme::PAD as i8,
+                right: theme::PAD as i8,
+                top: 28,
+                bottom: theme::PAD as i8,
+            }))
             .show(ui, |ui| {
                 // Screen change: fade 0→1 and content shifts 10→0 px, 240 ms.
                 let k = theme::since(&ctx, self.page_t0, theme::T_PAGE);

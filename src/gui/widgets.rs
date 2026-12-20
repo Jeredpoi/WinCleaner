@@ -249,7 +249,9 @@ pub fn toggle(ui: &mut Ui, p: &Pal, on: &mut bool) -> Response {
         resp.mark_changed();
     }
     let t = {
-        let v = ui.ctx().animate_bool_with_time(resp.id, *on, theme::T_TOGGLE);
+        let v = ui
+            .ctx()
+            .animate_bool_with_time(resp.id, *on, theme::T_TOGGLE);
         if theme::reduce_motion() {
             f32::from(u8::from(*on))
         } else {
@@ -343,6 +345,7 @@ pub fn trust_default(l: Lang, t: Trust) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn trust_hint(l: Lang, t: Trust) -> (&'static str, &'static str) {
     (trust_name(l, t), trust_meaning(l, t))
 }
@@ -698,7 +701,11 @@ pub fn chip_width(ui: &Ui, label: &str, count: Option<usize>, dot: bool) -> f32 
         .layout_no_wrap(label.to_owned(), chip_font(), Color32::WHITE);
     let c = count.map_or(0.0, |n| {
         ui.painter()
-            .layout_no_wrap(n.to_string(), FontId::new(11.5, egui::FontFamily::Proportional), Color32::WHITE)
+            .layout_no_wrap(
+                n.to_string(),
+                FontId::new(11.5, egui::FontFamily::Proportional),
+                Color32::WHITE,
+            )
             .size()
             .x
             + 6.0
@@ -707,7 +714,10 @@ pub fn chip_width(ui: &Ui, label: &str, count: Option<usize>, dot: bool) -> f32 
 }
 
 fn chip_alloc(ui: &mut Ui, label: &str, count: Option<usize>, dot: bool) -> (Rect, Response) {
-    ui.allocate_exact_size(vec2(chip_width(ui, label, count, dot), 28.0), Sense::click())
+    ui.allocate_exact_size(
+        vec2(chip_width(ui, label, count, dot), 28.0),
+        Sense::click(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -844,15 +854,33 @@ pub fn cloud_anim(ui: &mut Ui, p: &Pal, l: Lang, on: f32) {
     let cloud = pos2(rect.right() - 64.0, cy);
     icons::draw(pt, Icon::System, pc, 44.0, mix(p.t3, p.t1, on));
     icons::draw(pt, Icon::Cloud, cloud, 52.0, mix(p.t3, p.hi, on));
-    pt.text(pc + vec2(0.0, 34.0), Align2::CENTER_CENTER, l.tr("Ваш ПК", "Your PC"), FontId::new(11.5, egui::FontFamily::Proportional), p.t3);
-    pt.text(cloud + vec2(0.0, 34.0), Align2::CENTER_CENTER, l.tr("База знаний", "Knowledge base"), FontId::new(11.5, egui::FontFamily::Proportional), p.t3);
+    pt.text(
+        pc + vec2(0.0, 34.0),
+        Align2::CENTER_CENTER,
+        l.tr("Ваш ПК", "Your PC"),
+        FontId::new(11.5, egui::FontFamily::Proportional),
+        p.t3,
+    );
+    pt.text(
+        cloud + vec2(0.0, 34.0),
+        Align2::CENTER_CENTER,
+        l.tr("База знаний", "Knowledge base"),
+        FontId::new(11.5, egui::FontFamily::Proportional),
+        p.t3,
+    );
     // The wire.
     let (x0, x1) = (pc.x + 36.0, cloud.x - 40.0);
     let off = if still { 0.0 } else { now * 40.0 };
     let line = [pos2(x0, cy), pos2(x1, cy)];
     let col = mix(p.t3, p.acc, on);
     if on > 0.05 {
-        for s in Shape::dashed_line_with_offset(&line, Stroke::new(1.5, alpha(col, 0.35 + 0.65 * on)), &[6.0], &[6.0], off) {
+        for s in Shape::dashed_line_with_offset(
+            &line,
+            Stroke::new(1.5, alpha(col, 0.35 + 0.65 * on)),
+            &[6.0],
+            &[6.0],
+            off,
+        ) {
             pt.add(s);
         }
     } else {
@@ -861,18 +889,32 @@ pub fn cloud_anim(ui: &mut Ui, p: &Pal, l: Lang, on: f32) {
     // Packets: two pills per 1.1 s loop, offset by half a loop.
     if on > 0.02 {
         for (k, label) in [(0.0f32, "sha256"), (0.5, l.tr("имя", "name"))] {
-            let ph = if still { 0.3 + 0.4 * k } else { ((now / 1.1) + k).fract() };
+            let ph = if still {
+                0.3 + 0.4 * k
+            } else {
+                ((now / 1.1) + k).fract()
+            };
             let x = egui::lerp(x0..=x1, ph);
             let fade = (ph * 6.0).min(1.0).min(((1.0 - ph) * 6.0).min(1.0)) * on;
             let g = pt.layout_no_wrap(label.to_owned(), FontId::monospace(10.5), alpha(p.t1, fade));
             let r = Rect::from_center_size(pos2(x, cy - 14.0), g.size() + vec2(12.0, 6.0));
-            pt.rect(r, CornerRadius::same(7), alpha(p.acc, 0.22 * fade), Stroke::new(1.0, alpha(p.acc, 0.7 * fade)), StrokeKind::Inside);
+            pt.rect(
+                r,
+                CornerRadius::same(7),
+                alpha(p.acc, 0.22 * fade),
+                Stroke::new(1.0, alpha(p.acc, 0.7 * fade)),
+                StrokeKind::Inside,
+            );
             pt.galley(r.center() - g.size() / 2.0, g, alpha(p.t1, fade));
         }
     }
     // LEDs on the cloud: alpha .2 ↔ 1 over 1.2 s, each 0.3 s later than the previous.
     for i in 0..3 {
-        let ph = if still { 1.0 } else { ((now - 0.3 * i as f32) / 1.2 * std::f32::consts::TAU).sin() * 0.5 + 0.5 };
+        let ph = if still {
+            1.0
+        } else {
+            ((now - 0.3 * i as f32) / 1.2 * std::f32::consts::TAU).sin() * 0.5 + 0.5
+        };
         let a = (0.2 + 0.8 * ph) * on + 0.15 * (1.0 - on);
         let c = pos2(cloud.x - 10.0 + 10.0 * i as f32, cloud.y - 38.0);
         pt.circle_filled(c, 3.0, alpha(mix(p.t3, p.hi, on), a));
