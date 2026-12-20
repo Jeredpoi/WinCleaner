@@ -1,7 +1,9 @@
 //! WinCleaner — fast, lightweight Windows junk cleaner.
 pub mod config;
 pub mod db;
+pub mod gui;
 pub mod headless;
+pub mod i18n;
 pub mod intel;
 pub mod quarantine;
 pub mod retention;

@@ -27,6 +27,26 @@ impl Unit {
     }
 }
 
+/// One finished cleaning, for the journal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub unix: u64,
+    /// `manual`, `auto` or `rule`.
+    pub source: String,
+    pub freed: u64,
+    pub files: u64,
+    /// Files that went to quarantine (the rest were erased).
+    pub quarantined: u64,
+}
+
+/// Window theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
 /// What happens to files WinCleaner removes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuarantinePolicy {
@@ -52,6 +72,9 @@ pub struct RetentionRule {
     pub patterns: Vec<String>,
     pub recursive: bool,
     pub enabled: bool,
+    /// Delete in the background without asking (to quarantine). Otherwise the rule only
+    /// shows its findings in the results and waits for the user.
+    pub silent: bool,
 }
 
 impl Default for RetentionRule {
@@ -65,6 +88,7 @@ impl Default for RetentionRule {
             patterns: Vec::new(),
             recursive: true,
             enabled: true,
+            silent: false,
         }
     }
 }
@@ -122,6 +146,18 @@ pub struct Config {
     /// Everything is matched locally; nothing is sent anywhere.
     #[serde(alias = "cloud_enabled")]
     pub intel_enabled: bool,
+    pub theme: ThemeMode,
+    /// The first-run walkthrough has been completed (or skipped).
+    pub onboarded: bool,
+    /// Folders the scanner never enters ("always ignore").
+    pub exclusions: Vec<String>,
+    pub history: Vec<HistoryItem>,
+    /// Result of the last scan, shown on the start screen.
+    pub last_scan_unix: u64,
+    pub last_found_bytes: u64,
+    pub last_freed_bytes: u64,
+    /// Bytes found per group (`System`, `Browsers`…) in the last scan.
+    pub group_sizes: BTreeMap<String, u64>,
 }
 
 impl Default for Schedule {
@@ -161,6 +197,14 @@ impl Default for Config {
             quarantine_days: 7,
             rules: Vec::new(),
             intel_enabled: true,
+            theme: ThemeMode::Dark,
+            onboarded: false,
+            exclusions: Vec::new(),
+            history: Vec::new(),
+            last_scan_unix: 0,
+            last_found_bytes: 0,
+            last_freed_bytes: 0,
+            group_sizes: BTreeMap::new(),
         }
     }
 }
@@ -199,6 +243,24 @@ impl Config {
             .get(&cat.id)
             .copied()
             .unwrap_or_else(|| cat.default_enabled())
+    }
+
+    /// Adds a journal line (keeps the last 100).
+    pub fn record(&mut self, source: &str, unix: u64, s: &crate::scanner::CleanStats) {
+        if s.deleted == 0 {
+            return;
+        }
+        self.history.push(HistoryItem {
+            unix,
+            source: source.to_owned(),
+            freed: s.freed,
+            files: s.deleted,
+            quarantined: s.quarantined,
+        });
+        let n = self.history.len();
+        if n > 100 {
+            self.history.drain(..n - 100);
+        }
     }
 
     pub fn now_unix() -> u64 {

@@ -11,7 +11,12 @@ fn main() {
         }
         Some("--remind") => headless::remind(&cfg),
         // Developer helper: print what a scan would find (all trust levels, no deletion).
-        _ => scan_report(&cfg),
+        Some("--scan") => scan_report(&cfg),
+        _ => {
+            if let Err(e) = wincleaner::gui::run(cfg) {
+                eprintln!("WinCleaner: {e}");
+            }
+        }
     }
 }
 
