@@ -60,6 +60,8 @@ pub struct Target {
     pub prune: bool,
     /// Overrides the global "protect recent files" age for this target.
     pub min_age: Option<std::time::Duration>,
+    /// Folders (normalised with `util::norm_path`) this target must not enter.
+    pub exclude: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +103,7 @@ fn any(root: PathBuf) -> Target {
         recursive: true,
         prune: false,
         min_age: None,
+        exclude: Vec::new(),
     }
 }
 
@@ -165,7 +168,7 @@ impl Builder {
         let mut seen = Vec::<PathBuf>::new();
         let targets: Vec<Target> = targets
             .into_iter()
-            .filter(|t| t.root.exists())
+            .filter(|t| t.root.exists() && !crate::retention::is_root_like(&t.root))
             .filter(|t| {
                 // Several env vars (TEMP / LOCALAPPDATA\Temp) often point to one folder.
                 let key = t.root.to_string_lossy().to_lowercase();
@@ -266,6 +269,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
                 recursive: false,
                 prune: false,
                 min_age: None,
+                exclude: Vec::new(),
             });
         }
     }
@@ -287,6 +291,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
         recursive: true,
         prune: false,
         min_age: None,
+        exclude: Vec::new(),
     }));
     dumps.extend(win.as_ref().map(|p| Target {
         root: p.clone(),
@@ -294,6 +299,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
         recursive: false,
         prune: false,
         min_age: None,
+        exclude: Vec::new(),
     }));
     b.add("memory_dumps", System, High, true, dumps);
     let mut logs = Vec::new();
@@ -304,6 +310,7 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
             recursive: true,
             prune: false,
             min_age: None,
+            exclude: Vec::new(),
         }));
     }
     b.add("win_logs", System, High, true, logs);
@@ -468,12 +475,22 @@ pub fn catalog(drive: Option<&Path>) -> Vec<Category> {
             Special::RecycleBin(d.to_path_buf()),
             Vec::new(),
         ));
+        // Drive-wide walks must not re-count what other categories already own,
+        // nor offer the quarantine's own contents for deletion.
+        let mut exclude: Vec<String> = out
+            .iter()
+            .flat_map(|c| c.targets.iter().map(|t| crate::util::norm_path(&t.root)))
+            .collect();
+        exclude.push(crate::util::norm_path(
+            crate::quarantine::Quarantine::default_location().root(),
+        ));
         let whole = |matcher| Target {
             root: d.to_path_buf(),
             matcher,
             recursive: true,
             prune: false,
             min_age: None,
+            exclude: exclude.clone(),
         };
         // Stray junk anywhere on the drive: a verified pattern, but not a verified *location*.
         out.push(mk(
@@ -500,13 +517,13 @@ pub const LARGE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub fn rule_categories(rules: &[crate::config::RetentionRule]) -> Vec<Category> {
     rules
         .iter()
-        .filter(|r| {
-            r.enabled
-                && !r.id.is_empty()
-                && crate::retention::validate_folder(&r.folder).is_ok()
-                && r.folder.is_dir()
+        .filter(|r| r.enabled && !r.id.is_empty())
+        .filter_map(|r| {
+            crate::retention::validate_rule(r)
+                .ok()
+                .map(|folder| (r, folder))
         })
-        .map(|r| Category {
+        .map(|(r, folder)| Category {
             id: format!("rule:{}", r.id),
             group: Group::Rules,
             trust: Trust::High,
@@ -514,7 +531,7 @@ pub fn rule_categories(rules: &[crate::config::RetentionRule]) -> Vec<Category> 
             needs_admin: false,
             special: Special::None,
             targets: vec![Target {
-                root: r.folder.clone(),
+                root: folder,
                 matcher: if r.patterns.is_empty() {
                     Matcher::Any
                 } else {
@@ -523,6 +540,7 @@ pub fn rule_categories(rules: &[crate::config::RetentionRule]) -> Vec<Category> 
                 recursive: r.recursive,
                 prune: false,
                 min_age: Some(std::time::Duration::from_secs(r.older_than_minutes() * 60)),
+                exclude: Vec::new(),
             }],
         })
         .collect()

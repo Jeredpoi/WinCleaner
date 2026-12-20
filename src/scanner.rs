@@ -141,7 +141,41 @@ const SKIP_TOP: &[&str] = &[
     "recovery",
     "$windows.~bt",
 ];
-const SKIP_ANY: &[&str] = &[".git", "node_modules", ".svn"];
+/// Folders skipped at any depth: version control, dependencies, game libraries and
+/// cloud-sync folders (deleting there would also delete the cloud copy).
+const SKIP_ANY: &[&str] = &[
+    ".git",
+    "node_modules",
+    ".svn",
+    "steamapps",
+    "epic games",
+    "mega",
+];
+const SKIP_PREFIX: &[&str] = &[
+    "onedrive",
+    "dropbox",
+    "google drive",
+    "icloud",
+    "yandex.disk",
+    "mega",
+];
+
+/// `true` for folder names a drive-wide walk must never enter.
+pub fn is_skipped_dir(name: &str) -> bool {
+    let n = name.to_lowercase();
+    SKIP_ANY.contains(&n.as_str()) || SKIP_PREFIX.iter().any(|p| n.starts_with(p))
+}
+
+fn is_junk(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    JUNK_NAMES.contains(&name.as_str())
+        || path
+            .extension()
+            .is_some_and(|e| JUNK_EXT.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
 
 fn matches(m: &Matcher, path: &Path, len: u64) -> bool {
     let name = path
@@ -154,47 +188,50 @@ fn matches(m: &Matcher, path: &Path, len: u64) -> bool {
         Matcher::Ext(exts) => path
             .extension()
             .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))),
-        Matcher::Junk => {
-            JUNK_NAMES.contains(&name.as_str())
-                || path
-                    .extension()
-                    .is_some_and(|e| JUNK_EXT.iter().any(|x| e.eq_ignore_ascii_case(x)))
-        }
+        Matcher::Junk => is_junk(path),
         Matcher::Glob(patterns) => patterns.iter().any(|p| glob_match(p, &name)),
         Matcher::Large(min) => len >= *min,
     }
 }
 
-fn old_enough(meta: &fs::Metadata, min_age: Duration) -> bool {
+fn age_ok(modified: Option<SystemTime>, min_age: Duration) -> bool {
     if min_age.is_zero() {
         return true;
     }
-    match meta
-        .modified()
-        .ok()
-        .and_then(|m| SystemTime::now().duration_since(m).ok())
-    {
+    match modified.and_then(|m| SystemTime::now().duration_since(m).ok()) {
         Some(age) => age >= min_age,
         None => true, // timestamp in the future / unknown: not "recent use"
     }
 }
 
-/// Calls `f` for every matching, old-enough regular file of `target`.
-/// Symlinks and junctions are never followed.
-fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, &fs::Metadata)) {
-    let mut wd = WalkDir::new(&target.root).follow_links(false);
-    if !target.recursive {
+/// The single directory walker. Calls `visit(path, len, old_enough)` for every regular
+/// file. Symlinks and junctions are never followed (not even the root), and the
+/// target's `exclude` folders (covered by other categories, quarantine…) are skipped.
+fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&Path, u64, bool)) {
+    let mut wd = WalkDir::new(&t.root)
+        .follow_links(false)
+        .follow_root_links(false);
+    if !t.recursive {
         wd = wd.max_depth(1);
     }
-    let drive_wide = matches!(target.matcher, Matcher::Junk | Matcher::Large(_));
-    let min_age = target.min_age.unwrap_or(opts.min_age);
+    let drive_wide = matches!(t.matcher, Matcher::Junk | Matcher::Large(_));
     let iter = wd.into_iter().filter_entry(|e| {
-        if !drive_wide || !e.file_type().is_dir() || e.depth() == 0 {
+        if !e.file_type().is_dir() || e.depth() == 0 {
             return true;
         }
         let name = e.file_name().to_string_lossy().to_lowercase();
-        !(SKIP_ANY.contains(&name.as_str())
-            || (e.depth() == 1 && SKIP_TOP.contains(&name.as_str())))
+        if drive_wide
+            && (is_skipped_dir(&name) || (e.depth() == 1 && SKIP_TOP.contains(&name.as_str())))
+        {
+            return false;
+        }
+        if t.exclude.is_empty() {
+            return true;
+        }
+        let p = crate::util::norm_path(e.path());
+        !t.exclude
+            .iter()
+            .any(|x| p == *x || p.starts_with(&format!("{x}/")))
     });
     for (i, entry) in iter.flatten().enumerate() {
         if i % 256 == 0 && sh.cancelled() {
@@ -203,23 +240,65 @@ fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, &
         if !entry.file_type().is_file() {
             continue;
         }
-        if let Ok(meta) = fs::symlink_metadata(entry.path()) {
-            if matches(&target.matcher, entry.path(), meta.len()) && old_enough(&meta, min_age) {
-                f(entry.path(), &meta);
-            }
+        if let Ok(meta) = entry.metadata() {
+            visit(
+                entry.path(),
+                meta.len(),
+                age_ok(meta.modified().ok(), min_age),
+            );
         }
     }
 }
 
+/// Calls `f` for every file of `target` that matches its matcher and is old enough.
+fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, u64)) {
+    let min_age = target.min_age.unwrap_or(opts.min_age);
+    walk_raw(target, min_age, sh, |p, len, old| {
+        if old && matches(&target.matcher, p, len) {
+            f(p, len);
+        }
+    });
+}
+
 pub fn scan_target(t: &Target, opts: &Options, sh: &Shared) -> Stats {
     let mut s = Stats::default();
-    walk(t, opts, sh, |_, m| {
-        s.bytes += m.len();
+    walk(t, opts, sh, |_, len| {
+        s.bytes += len;
         s.files += 1;
-        sh.bytes.fetch_add(m.len(), Relaxed);
+        sh.bytes.fetch_add(len, Relaxed);
         sh.files.fetch_add(1, Relaxed);
     });
     s
+}
+
+/// One walk of a whole drive that answers both "stray junk" and "large files".
+/// Walking a big drive twice would double the time spent on the slowest step.
+pub fn scan_sweep(junk: &Target, large: &Target, opts: &Options, sh: &Shared) -> (Stats, Stats) {
+    let (mut j, mut l) = (Stats::default(), Stats::default());
+    let min = if let Matcher::Large(m) = large.matcher {
+        m
+    } else {
+        u64::MAX
+    };
+    let min_age = junk.min_age.unwrap_or(opts.min_age);
+    // The union of both exclusion lists is applied: files skipped by either are skipped.
+    let mut merged = junk.clone();
+    merged.exclude.extend(large.exclude.iter().cloned());
+    walk_raw(&merged, min_age, sh, |p, len, old| {
+        if !old {
+            return;
+        }
+        if is_junk(p) {
+            j.bytes += len;
+            j.files += 1;
+        } else if len >= min {
+            l.bytes += len;
+            l.files += 1;
+        }
+    });
+    sh.bytes.fetch_add(j.bytes + l.bytes, Relaxed);
+    sh.files.fetch_add(j.files + l.files, Relaxed);
+    (j, l)
 }
 
 fn remove_file(path: &Path) -> bool {
@@ -248,13 +327,13 @@ pub fn clean_target(
     quarantine: bool,
 ) -> CleanStats {
     let mut s = CleanStats::default();
-    walk(t, opts, sh, |p, m| {
-        match disp.dispose(p, m.len(), quarantine) {
+    walk(t, opts, sh, |p, len| {
+        match disp.dispose(p, len, quarantine) {
             Some(q) => {
-                s.freed += m.len();
+                s.freed += len;
                 s.deleted += 1;
                 s.quarantined += u64::from(q);
-                sh.bytes.fetch_add(m.len(), Relaxed);
+                sh.bytes.fetch_add(len, Relaxed);
                 sh.files.fetch_add(1, Relaxed);
             }
             None => s.failed += 1,
@@ -317,17 +396,53 @@ pub fn clean_category(c: &Category, opts: &Options, sh: &Shared, disp: &Disposer
         .reduce(CleanStats::default, CleanStats::merge)
 }
 
+/// A drive-wide "junk" + "large files" pair that can share a single walk.
+fn sweep_pair(cats: &[Category]) -> Option<(usize, usize)> {
+    let j = cats
+        .iter()
+        .position(|c| matches!(c.targets.first().map(|t| &t.matcher), Some(Matcher::Junk)))?;
+    let l = cats.iter().position(|c| {
+        matches!(
+            c.targets.first().map(|t| &t.matcher),
+            Some(Matcher::Large(_))
+        )
+    })?;
+    (cats[j].targets.len() == 1
+        && cats[l].targets.len() == 1
+        && cats[j].targets[0].root == cats[l].targets[0].root)
+        .then_some((j, l))
+}
+
 /// Scans categories in parallel, reporting each one as soon as it finishes.
 pub fn scan_all(cats: &[Category], opts: &Options, sh: &Shared, tx: &Sender<Event>) {
-    cats.par_iter().for_each_with(tx.clone(), |tx, c| {
-        if sh.cancelled() {
-            return;
+    let pair = sweep_pair(cats);
+    rayon::scope(|sc| {
+        if let Some((j, l)) = pair {
+            let tx = tx.clone();
+            sc.spawn(move |_| {
+                let (js, ls) = scan_sweep(&cats[j].targets[0], &cats[l].targets[0], opts, sh);
+                let _ = tx.send(Event::Scanned {
+                    id: cats[j].id.clone(),
+                    stats: js,
+                });
+                let _ = tx.send(Event::Scanned {
+                    id: cats[l].id.clone(),
+                    stats: ls,
+                });
+            });
         }
-        let stats = scan_category(c, opts, sh);
-        let _ = tx.send(Event::Scanned {
-            id: c.id.clone(),
-            stats,
-        });
+        cats.par_iter()
+            .enumerate()
+            .for_each_with(tx.clone(), |tx, (i, c)| {
+                if sh.cancelled() || pair.is_some_and(|(j, l)| i == j || i == l) {
+                    return;
+                }
+                let stats = scan_category(c, opts, sh);
+                let _ = tx.send(Event::Scanned {
+                    id: c.id.clone(),
+                    stats,
+                });
+            });
     });
 }
 
@@ -361,10 +476,10 @@ pub struct FileInfo {
 pub fn list_files(c: &Category, opts: &Options, sh: &Shared, limit: usize) -> Vec<FileInfo> {
     let mut all: Vec<FileInfo> = Vec::new();
     for t in &c.targets {
-        walk(t, opts, sh, |p, m| {
+        walk(t, opts, sh, |p, len| {
             all.push(FileInfo {
                 path: p.to_path_buf(),
-                size: m.len(),
+                size: len,
             });
             // keep memory bounded on huge drives
             if all.len() >= limit * 8 {
@@ -434,6 +549,7 @@ mod tests {
             recursive: true,
             prune: true,
             min_age: None,
+            exclude: Vec::new(),
         }
     }
 
@@ -506,6 +622,7 @@ mod tests {
             recursive: false,
             prune: false,
             min_age: None,
+            exclude: Vec::new(),
         };
         let (opts, sh) = (Options::from_hours(0), Shared::default());
         assert_eq!(scan_target(&t, &opts, &sh).files, 1);
@@ -636,6 +753,80 @@ mod tests {
         }];
         assert_eq!(delete_files(&exe, &off(), false, None).failed, 1);
         assert!(d.join("tool.exe").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn exclude_skips_folders_owned_by_other_categories() {
+        let d = tmpdir("excl");
+        fs::create_dir_all(d.join("cache")).unwrap();
+        fs::write(d.join("cache/a.tmp"), b"x").unwrap();
+        fs::write(d.join("b.tmp"), b"x").unwrap();
+        let mut t = target(&d, Matcher::Junk);
+        let (opts, sh) = (Options::from_hours(0), Shared::default());
+        assert_eq!(scan_target(&t, &opts, &sh).files, 2);
+        t.exclude.push(crate::util::norm_path(&d.join("cache")));
+        assert_eq!(scan_target(&t, &opts, &sh).files, 1, "no double counting");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn single_sweep_matches_two_separate_scans() {
+        let d = tmpdir("sweep");
+        fs::write(d.join("a.tmp"), vec![0u8; 10]).unwrap();
+        fs::write(d.join("movie.mkv"), vec![0u8; 5000]).unwrap();
+        fs::write(d.join("small.txt"), vec![0u8; 10]).unwrap();
+        fs::create_dir_all(d.join("OneDrive - Work")).unwrap();
+        fs::write(d.join("OneDrive - Work/big.iso"), vec![0u8; 9000]).unwrap();
+        let (junk, large) = (target(&d, Matcher::Junk), target(&d, Matcher::Large(1000)));
+        let (opts, sh) = (Options::from_hours(0), Shared::default());
+        let (j, l) = scan_sweep(&junk, &large, &opts, &sh);
+        assert_eq!(j, scan_target(&junk, &opts, &sh));
+        assert_eq!(l, scan_target(&large, &opts, &sh));
+        assert_eq!(
+            (j.files, l.files),
+            (1, 1),
+            "cloud-sync folders are never offered"
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn scan_all_emits_both_sweep_categories() {
+        let d = tmpdir("sweepall");
+        fs::write(d.join("a.tmp"), b"x").unwrap();
+        fs::write(d.join("big.bin"), vec![0u8; 4096]).unwrap();
+        let mk = |id: &str, m| Category {
+            id: id.into(),
+            group: crate::rules::Group::Drive,
+            trust: Trust::Medium,
+            source: Source::Builtin,
+            needs_admin: false,
+            special: Special::None,
+            targets: vec![target(&d, m)],
+        };
+        let cats = vec![
+            mk("junk_files", Matcher::Junk),
+            mk("large_files", Matcher::Large(1024)),
+        ];
+        let (tx, rx) = std::sync::mpsc::channel();
+        scan_all(&cats, &Options::from_hours(0), &Shared::default(), &tx);
+        drop(tx);
+        let mut got: Vec<(String, u64)> = rx
+            .into_iter()
+            .filter_map(|e| {
+                if let Event::Scanned { id, stats } = e {
+                    Some((id, stats.files))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![("junk_files".into(), 1), ("large_files".into(), 1)]
+        );
         let _ = fs::remove_dir_all(&d);
     }
 }
