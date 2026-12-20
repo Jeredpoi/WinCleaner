@@ -114,9 +114,13 @@ pub fn auto_clean(cfg: &mut Config) -> CleanStats {
             Event::Scanned { .. } => acc,
         });
     Quarantine::default_location().purge_older_than(cfg.quarantine_days);
-    cfg.last_clean_unix = Config::now_unix();
-    cfg.total_freed_bytes += total.freed;
-    cfg.save();
+    // Re-read the config before saving: the window may have changed settings meanwhile,
+    // and writing our stale copy back would silently undo them.
+    let mut fresh = Config::load();
+    fresh.last_clean_unix = Config::now_unix();
+    fresh.total_freed_bytes += total.freed;
+    fresh.save();
+    *cfg = fresh;
     if total.freed > 0 {
         let (t, b) = msg(cfg.lang, "cleaned", &fmt_bytes(total.freed));
         sys::notify(&t, &b);

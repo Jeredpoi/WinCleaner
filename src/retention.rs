@@ -10,11 +10,66 @@ pub enum RuleError {
     /// Drive root, Windows, Program Files, user profile root…
     Protected,
     NotAFolder,
+    /// The folder is (or resolves through) a symlink / junction.
+    Link,
+    /// A cloud-sync folder: deleting here would delete the cloud copy too.
+    SyncFolder,
+    /// Retention shorter than one hour would wipe files that are still in use.
+    TooShort,
 }
 
 fn norm(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/").to_lowercase();
-    s.trim_end_matches('/').to_string()
+    crate::util::norm_path(p)
+}
+
+/// `true` for drive roots, `C:\Users`, a user profile root, or the top of a system
+/// folder. Unlike [`is_protected`] it allows *sub*folders (`C:\Windows\Temp`), so it
+/// is the check for built-in targets that come from environment variables: a broken
+/// `%TEMP%` such as `C:\` must never turn into "delete everything".
+pub fn is_root_like(path: &Path) -> bool {
+    let n = norm(path);
+    let b = n.as_bytes();
+    if n.is_empty() || (n.len() == 2 && b[1] == b':') {
+        return true;
+    }
+    let has_drive = n.len() >= 3 && b[1] == b':' && b[2] == b'/';
+    let rest = if has_drive {
+        &n[3..]
+    } else {
+        n.trim_start_matches('/')
+    };
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    match parts.as_slice() {
+        [] => true,
+        [first] => {
+            has_drive
+                && [
+                    "windows",
+                    "program files",
+                    "program files (x86)",
+                    "programdata",
+                    "users",
+                ]
+                .contains(first)
+        }
+        [first, _] => *first == if has_drive { "users" } else { "home" },
+        _ => false,
+    }
+}
+
+fn is_sync_folder(path: &Path) -> bool {
+    norm(path).split('/').any(|c| {
+        [
+            "onedrive",
+            "dropbox",
+            "google drive",
+            "icloud",
+            "yandex.disk",
+            "mega",
+        ]
+        .iter()
+        .any(|p| c.starts_with(p))
+    })
 }
 
 /// `true` for locations a rule may never target.
@@ -91,9 +146,31 @@ pub fn is_protected(path: &Path) -> bool {
 pub fn validate_folder(path: &Path) -> Result<(), RuleError> {
     if is_protected(path) {
         Err(RuleError::Protected)
+    } else if is_sync_folder(path) {
+        Err(RuleError::SyncFolder)
     } else {
         Ok(())
     }
+}
+
+/// Full check of a user rule; returns the canonical folder the rule will really use.
+/// Both the path as typed and the resolved path must pass, so a junction pointing at
+/// `C:\Windows` is caught, and the rule can't change meaning later via `..`.
+pub fn validate_rule(rule: &crate::config::RetentionRule) -> Result<std::path::PathBuf, RuleError> {
+    if rule.older_than_minutes() < 60 {
+        return Err(RuleError::TooShort);
+    }
+    validate_folder(&rule.folder)?;
+    let meta = std::fs::symlink_metadata(&rule.folder).map_err(|_| RuleError::NotAFolder)?;
+    if meta.file_type().is_symlink() {
+        return Err(RuleError::Link);
+    }
+    if !meta.is_dir() {
+        return Err(RuleError::NotAFolder);
+    }
+    let canon = std::fs::canonicalize(&rule.folder).map_err(|_| RuleError::NotAFolder)?;
+    validate_folder(&canon)?;
+    Ok(canon)
 }
 
 #[cfg(test)]
@@ -126,6 +203,60 @@ mod tests {
         ] {
             assert!(p(s), "{s} must be protected");
         }
+    }
+
+    #[test]
+    fn root_like_only_blocks_roots() {
+        for s in [
+            "C:\\",
+            "/",
+            "C:\\Users",
+            "C:\\Users\\Ann",
+            "C:\\Windows",
+            "\\\\?\\C:\\",
+        ] {
+            assert!(is_root_like(Path::new(s)), "{s}");
+        }
+        for s in [
+            "C:\\Windows\\Temp",
+            "C:\\Users\\Ann\\AppData\\Local\\Temp",
+            "D:\\cache",
+        ] {
+            assert!(!is_root_like(Path::new(s)), "{s}");
+        }
+    }
+
+    #[test]
+    fn rejects_sync_folders_and_short_retention() {
+        assert_eq!(
+            validate_folder(Path::new("C:\\Users\\Ann\\OneDrive\\Videos")),
+            Err(RuleError::SyncFolder)
+        );
+        let d = std::env::temp_dir().join(format!("wc-rule-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut r = crate::config::RetentionRule {
+            id: "x".into(),
+            folder: d.clone(),
+            ..Default::default()
+        };
+        assert!(validate_rule(&r).is_ok());
+        r.older_than = 0;
+        assert_eq!(validate_rule(&r), Err(RuleError::TooShort));
+        r.older_than = 30;
+        r.unit = crate::config::Unit::Minutes;
+        assert_eq!(validate_rule(&r), Err(RuleError::TooShort));
+        #[cfg(unix)]
+        {
+            let link = d.with_extension("lnk");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&d, &link).unwrap();
+            r.older_than = 3;
+            r.unit = crate::config::Unit::Days;
+            r.folder = link.clone();
+            assert_eq!(validate_rule(&r), Err(RuleError::Link));
+            let _ = std::fs::remove_file(link);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

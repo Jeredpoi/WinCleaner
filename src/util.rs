@@ -14,6 +14,13 @@ pub fn fmt_bytes(b: u64) -> String {
     }
 }
 
+/// Lower-cased, `/`-separated path without the `\\?\` prefix or trailing slash.
+pub fn norm_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/").to_lowercase();
+    let s = s.strip_prefix("//?/").unwrap_or(&s);
+    s.trim_end_matches('/').to_string()
+}
+
 /// Case-insensitive wildcard match supporting `*` and `?`.
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.to_lowercase().chars().collect();

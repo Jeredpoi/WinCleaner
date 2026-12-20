@@ -14,13 +14,6 @@ pub struct Entry {
     pub size: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Manifest {
-    pub id: String,
-    pub created_unix: u64,
-    pub entries: Vec<Entry>,
-}
-
 #[derive(Clone, Debug)]
 pub struct BatchInfo {
     pub id: String,
@@ -45,10 +38,19 @@ pub struct Quarantine {
 /// An open batch; files are added concurrently, then [`Batch::finish`] writes the manifest.
 pub struct Batch {
     dir: PathBuf,
-    id: String,
-    created: u64,
     counter: AtomicU32,
-    entries: Mutex<Vec<Entry>>,
+    /// Append-only journal: one JSON line per file, written *before* the file moves,
+    /// so a crash or power loss can never leave an unrecorded file in quarantine.
+    journal: Mutex<fs::File>,
+}
+
+const JOURNAL: &str = "journal.jsonl";
+
+fn created_of(id: &str) -> u64 {
+    id.split('-')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
 }
 
 fn now() -> u64 {
@@ -84,6 +86,10 @@ impl Quarantine {
         q
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn begin(&self) -> Option<Batch> {
         let created = now();
         let mut id = created.to_string();
@@ -94,17 +100,28 @@ impl Quarantine {
         }
         let dir = self.root.join(&id);
         fs::create_dir_all(&dir).ok()?;
+        let journal = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(JOURNAL))
+            .ok()?;
         Some(Batch {
             dir,
-            id,
-            created,
             counter: AtomicU32::new(0),
-            entries: Mutex::new(Vec::new()),
+            journal: Mutex::new(journal),
         })
     }
 
-    fn read(&self, id: &str) -> Option<Manifest> {
-        serde_json::from_slice(&fs::read(self.root.join(id).join("manifest.json")).ok()?).ok()
+    /// Entries whose file is really present (a failed move leaves a dangling line).
+    fn read(&self, id: &str) -> Vec<Entry> {
+        let dir = self.root.join(id);
+        let Ok(text) = fs::read_to_string(dir.join(JOURNAL)) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<Entry>(l).ok()) // a torn last line is ignored
+            .filter(|e| dir.join(&e.stored).is_file())
+            .collect()
     }
 
     pub fn list(&self) -> Vec<BatchInfo> {
@@ -113,12 +130,16 @@ impl Quarantine {
         };
         let mut out: Vec<BatchInfo> = rd
             .flatten()
-            .filter_map(|e| self.read(&e.file_name().to_string_lossy()))
-            .map(|m| BatchInfo {
-                files: m.entries.len(),
-                bytes: m.entries.iter().map(|e| e.size).sum(),
-                id: m.id,
-                created_unix: m.created_unix,
+            .filter(|e| e.path().join(JOURNAL).exists())
+            .filter_map(|e| {
+                let id = e.file_name().to_string_lossy().to_string();
+                let entries = self.read(&id);
+                (!entries.is_empty()).then(|| BatchInfo {
+                    files: entries.len(),
+                    bytes: entries.iter().map(|x| x.size).sum(),
+                    created_unix: created_of(&id),
+                    id,
+                })
             })
             .collect();
         out.sort_by_key(|b| std::cmp::Reverse(b.created_unix));
@@ -132,12 +153,9 @@ impl Quarantine {
     /// Moves every file of the batch back. Existing files are never overwritten.
     pub fn restore(&self, id: &str) -> RestoreReport {
         let mut rep = RestoreReport::default();
-        let Some(mut m) = self.read(id) else {
-            return rep;
-        };
         let dir = self.root.join(id);
         let mut left = Vec::new();
-        for e in std::mem::take(&mut m.entries) {
+        for e in self.read(id) {
             let src = dir.join(&e.stored);
             let ok = !e.original.exists()
                 && e.original
@@ -157,10 +175,12 @@ impl Quarantine {
         if left.is_empty() {
             let _ = fs::remove_dir_all(&dir);
         } else {
-            m.entries = left;
-            if let Ok(j) = serde_json::to_vec_pretty(&m) {
-                let _ = fs::write(dir.join("manifest.json"), j);
-            }
+            let text: String = left
+                .iter()
+                .filter_map(|e| serde_json::to_string(e).ok())
+                .map(|l| l + "\n")
+                .collect();
+            let _ = fs::write(dir.join(JOURNAL), text);
         }
         rep
     }
@@ -180,34 +200,33 @@ impl Quarantine {
 impl Batch {
     /// Moves one file into the batch. `false` leaves the file where it was.
     pub fn store(&self, path: &Path, size: u64) -> bool {
+        use std::io::Write;
         let stored = format!("{:06}", self.counter.fetch_add(1, Relaxed));
-        if !move_file(path, &self.dir.join(&stored)) {
+        let entry = Entry {
+            stored: stored.clone(),
+            original: path.to_path_buf(),
+            size,
+        };
+        let Ok(mut line) = serde_json::to_string(&entry) else {
             return false;
-        }
-        if let Ok(mut e) = self.entries.lock() {
-            e.push(Entry {
-                stored,
-                original: path.to_path_buf(),
-                size,
-            });
-        }
-        true
+        };
+        line.push('\n');
+        // Journal first, move second: the worst case is a harmless dangling line.
+        let logged = self
+            .journal
+            .lock()
+            .is_ok_and(|mut j| j.write_all(line.as_bytes()).is_ok());
+        logged && move_file(path, &self.dir.join(&stored))
     }
 
-    /// Writes the manifest (or drops the empty batch).
+    /// Drops the batch folder if nothing was stored.
     pub fn finish(self) {
-        let entries = self.entries.into_inner().unwrap_or_default();
-        if entries.is_empty() {
+        drop(self.journal);
+        let empty = fs::read_dir(&self.dir)
+            .map(|rd| rd.flatten().all(|e| e.file_name() == JOURNAL))
+            .unwrap_or(true);
+        if empty {
             let _ = fs::remove_dir_all(&self.dir);
-            return;
-        }
-        let m = Manifest {
-            id: self.id,
-            created_unix: self.created,
-            entries,
-        };
-        if let Ok(j) = serde_json::to_vec_pretty(&m) {
-            let _ = fs::write(self.dir.join("manifest.json"), j);
         }
     }
 }
@@ -274,6 +293,36 @@ mod tests {
         b.finish();
         assert_eq!(q.purge_older_than(7), 0, "fresh batch survives");
         assert_eq!(q.purge_older_than(0), 3, "zero days purges everything");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn journal_survives_crashes_and_dangling_lines() {
+        let d = tmp("crash");
+        let q = Quarantine::at(d.join("q"));
+        let f = d.join("keep.bin");
+        fs::write(&f, b"abc").unwrap();
+        let b = q.begin().unwrap();
+        assert!(b.store(&f, 3));
+        // simulate: process killed here (no finish), plus a failed move and a torn last line
+        assert!(!b.store(&d.join("missing.bin"), 7));
+        {
+            use std::io::Write;
+            b.journal
+                .lock()
+                .unwrap()
+                .write_all(b"{\"stored\":\"0009\",\"orig")
+                .unwrap();
+        }
+        std::mem::forget(b);
+        let l = q.list();
+        assert_eq!(
+            (l.len(), l[0].files, l[0].bytes),
+            (1, 1, 3),
+            "dangling and torn lines are ignored"
+        );
+        assert_eq!(q.restore(&l[0].id).restored, 1);
+        assert_eq!(fs::read(&f).unwrap(), b"abc");
         let _ = fs::remove_dir_all(&d);
     }
 }
