@@ -1,0 +1,596 @@
+# WinCleaner catalog — the knowledge base kept in the repository (data/catalog.txt).
+# It is compiled into the program as an offline snapshot; with Cloud Intelligence on, the app
+# also downloads newer versions of this very file (see src/catalog.rs) and checks them against
+# data/catalog.sha256 before use. Matching always happens on the user's PC.
+#
+# Format:  verdict | directory (env vars and * allowed) | file masks (; separated, * = all) | RECURSE
+#   safe   = regenerable cache / temp data (a vote, never a command: the local check still decides)
+#   unsafe = never delete (credentials, keys, wallets, profile data, user content)
+# A catalog is a community-grade source: it can suggest at Medium trust and can agree with other
+# sources, but it can never approve a deletion alone, and protected locations are always refused.
+# Safe rules must start with an environment variable (no catch-all globs); unsafe rules may be broad.
+#
+# catalog-version: 1
+
+# Google Chrome: caches only (never profile data)
+safe|%LocalAppData%\Google\Chrome\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome\User Data\component_crx_cache|*|RECURSE
+
+# Google Chrome Beta: caches only (never profile data)
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Google\Chrome Beta\User Data\component_crx_cache|*|RECURSE
+
+# Microsoft Edge: caches only (never profile data)
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Edge\User Data\component_crx_cache|*|RECURSE
+
+# Brave: caches only (never profile data)
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\component_crx_cache|*|RECURSE
+
+# Vivaldi: caches only (never profile data)
+safe|%LocalAppData%\Vivaldi\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Vivaldi\User Data\component_crx_cache|*|RECURSE
+
+# Yandex Browser: caches only (never profile data)
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Yandex\YandexBrowser\User Data\component_crx_cache|*|RECURSE
+
+# Opera: caches only (never profile data)
+safe|%AppData%\Opera Software\Opera Stable\Cache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\Code Cache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\GPUCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\DawnCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\GrShaderCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\ShaderCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\Service Worker\CacheStorage|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\Service Worker\ScriptCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera Stable\Media Cache|*|RECURSE
+
+# Opera GX: caches only (never profile data)
+safe|%AppData%\Opera Software\Opera GX Stable\Cache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\Code Cache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\GPUCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\DawnCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\GrShaderCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\ShaderCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\Service Worker\CacheStorage|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\Service Worker\ScriptCache|*|RECURSE
+safe|%AppData%\Opera Software\Opera GX Stable\Media Cache|*|RECURSE
+
+# Chromium: caches only (never profile data)
+safe|%LocalAppData%\Chromium\User Data\*\Cache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\DawnCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\Service Worker\CacheStorage|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\Service Worker\ScriptCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\*\Media Cache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\GrShaderCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Chromium\User Data\component_crx_cache|*|RECURSE
+
+# Firefox and derivatives
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\cache2|*|RECURSE
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\startupCache|*|RECURSE
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\shader-cache|*|RECURSE
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\jumpListCache|*|RECURSE
+safe|%LocalAppData%\Mozilla\Firefox\Profiles\*\OfflineCache|*|RECURSE
+safe|%LocalAppData%\Waterfox\Profiles\*\cache2|*|RECURSE
+safe|%LocalAppData%\librewolf\Profiles\*\cache2|*|RECURSE
+safe|%LocalAppData%\Thunderbird\Profiles\*\cache2|*|RECURSE
+
+# Discord (all channels)
+safe|%AppData%\discord\Cache|*|RECURSE
+safe|%AppData%\discord\Code Cache|*|RECURSE
+safe|%AppData%\discord\GPUCache|*|RECURSE
+safe|%AppData%\discord\DawnCache|*|RECURSE
+safe|%AppData%\discord\Crashpad\completed|*|RECURSE
+safe|%AppData%\discord\logs|*|RECURSE
+safe|%AppData%\discordcanary\Cache|*|RECURSE
+safe|%AppData%\discordcanary\Code Cache|*|RECURSE
+safe|%AppData%\discordcanary\GPUCache|*|RECURSE
+safe|%AppData%\discordcanary\DawnCache|*|RECURSE
+safe|%AppData%\discordcanary\Crashpad\completed|*|RECURSE
+safe|%AppData%\discordcanary\logs|*|RECURSE
+safe|%AppData%\discordptb\Cache|*|RECURSE
+safe|%AppData%\discordptb\Code Cache|*|RECURSE
+safe|%AppData%\discordptb\GPUCache|*|RECURSE
+safe|%AppData%\discordptb\DawnCache|*|RECURSE
+safe|%AppData%\discordptb\Crashpad\completed|*|RECURSE
+safe|%AppData%\discordptb\logs|*|RECURSE
+safe|%AppData%\discorddevelopment\Cache|*|RECURSE
+safe|%AppData%\discorddevelopment\Code Cache|*|RECURSE
+safe|%AppData%\discorddevelopment\GPUCache|*|RECURSE
+safe|%AppData%\discorddevelopment\DawnCache|*|RECURSE
+safe|%AppData%\discorddevelopment\Crashpad\completed|*|RECURSE
+safe|%AppData%\discorddevelopment\logs|*|RECURSE
+
+# Electron apps: caches and logs (settings and sign-in data untouched)
+safe|%AppData%\Slack\Cache|*|RECURSE
+safe|%AppData%\Slack\Code Cache|*|RECURSE
+safe|%AppData%\Slack\GPUCache|*|RECURSE
+safe|%AppData%\Slack\DawnCache|*|RECURSE
+safe|%AppData%\Slack\Crashpad\completed|*|RECURSE
+safe|%AppData%\Slack\logs|*|RECURSE
+safe|%AppData%\Microsoft\Teams\Cache|*|RECURSE
+safe|%AppData%\Microsoft\Teams\Code Cache|*|RECURSE
+safe|%AppData%\Microsoft\Teams\GPUCache|*|RECURSE
+safe|%AppData%\Microsoft\Teams\DawnCache|*|RECURSE
+safe|%AppData%\Microsoft\Teams\Crashpad\completed|*|RECURSE
+safe|%AppData%\Microsoft\Teams\logs|*|RECURSE
+safe|%AppData%\Zoom\Cache|*|RECURSE
+safe|%AppData%\Zoom\Code Cache|*|RECURSE
+safe|%AppData%\Zoom\GPUCache|*|RECURSE
+safe|%AppData%\Zoom\DawnCache|*|RECURSE
+safe|%AppData%\Zoom\Crashpad\completed|*|RECURSE
+safe|%AppData%\Zoom\logs|*|RECURSE
+safe|%AppData%\Skype for Desktop\Cache|*|RECURSE
+safe|%AppData%\Skype for Desktop\Code Cache|*|RECURSE
+safe|%AppData%\Skype for Desktop\GPUCache|*|RECURSE
+safe|%AppData%\Skype for Desktop\DawnCache|*|RECURSE
+safe|%AppData%\Skype for Desktop\Crashpad\completed|*|RECURSE
+safe|%AppData%\Skype for Desktop\logs|*|RECURSE
+safe|%AppData%\Signal\Cache|*|RECURSE
+safe|%AppData%\Signal\Code Cache|*|RECURSE
+safe|%AppData%\Signal\GPUCache|*|RECURSE
+safe|%AppData%\Signal\DawnCache|*|RECURSE
+safe|%AppData%\Signal\Crashpad\completed|*|RECURSE
+safe|%AppData%\Signal\logs|*|RECURSE
+safe|%AppData%\Element\Cache|*|RECURSE
+safe|%AppData%\Element\Code Cache|*|RECURSE
+safe|%AppData%\Element\GPUCache|*|RECURSE
+safe|%AppData%\Element\DawnCache|*|RECURSE
+safe|%AppData%\Element\Crashpad\completed|*|RECURSE
+safe|%AppData%\Element\logs|*|RECURSE
+safe|%AppData%\Notion\Cache|*|RECURSE
+safe|%AppData%\Notion\Code Cache|*|RECURSE
+safe|%AppData%\Notion\GPUCache|*|RECURSE
+safe|%AppData%\Notion\DawnCache|*|RECURSE
+safe|%AppData%\Notion\Crashpad\completed|*|RECURSE
+safe|%AppData%\Notion\logs|*|RECURSE
+safe|%AppData%\obsidian\Cache|*|RECURSE
+safe|%AppData%\obsidian\Code Cache|*|RECURSE
+safe|%AppData%\obsidian\GPUCache|*|RECURSE
+safe|%AppData%\obsidian\DawnCache|*|RECURSE
+safe|%AppData%\obsidian\Crashpad\completed|*|RECURSE
+safe|%AppData%\obsidian\logs|*|RECURSE
+safe|%AppData%\Figma\Cache|*|RECURSE
+safe|%AppData%\Figma\Code Cache|*|RECURSE
+safe|%AppData%\Figma\GPUCache|*|RECURSE
+safe|%AppData%\Figma\DawnCache|*|RECURSE
+safe|%AppData%\Figma\Crashpad\completed|*|RECURSE
+safe|%AppData%\Figma\logs|*|RECURSE
+safe|%AppData%\Postman\Cache|*|RECURSE
+safe|%AppData%\Postman\Code Cache|*|RECURSE
+safe|%AppData%\Postman\GPUCache|*|RECURSE
+safe|%AppData%\Postman\DawnCache|*|RECURSE
+safe|%AppData%\Postman\Crashpad\completed|*|RECURSE
+safe|%AppData%\Postman\logs|*|RECURSE
+safe|%AppData%\GitHub Desktop\Cache|*|RECURSE
+safe|%AppData%\GitHub Desktop\Code Cache|*|RECURSE
+safe|%AppData%\GitHub Desktop\GPUCache|*|RECURSE
+safe|%AppData%\GitHub Desktop\DawnCache|*|RECURSE
+safe|%AppData%\GitHub Desktop\Crashpad\completed|*|RECURSE
+safe|%AppData%\GitHub Desktop\logs|*|RECURSE
+safe|%AppData%\Code\Cache|*|RECURSE
+safe|%AppData%\Code\Code Cache|*|RECURSE
+safe|%AppData%\Code\GPUCache|*|RECURSE
+safe|%AppData%\Code\DawnCache|*|RECURSE
+safe|%AppData%\Code\CachedData|*|RECURSE
+safe|%AppData%\Code\CachedExtensions|*|RECURSE
+safe|%AppData%\Code\CachedExtensionVSIXs|*|RECURSE
+safe|%AppData%\Code\Crashpad\completed|*|RECURSE
+safe|%AppData%\Code\logs|*|RECURSE
+safe|%AppData%\Code - Insiders\Cache|*|RECURSE
+safe|%AppData%\Code - Insiders\Code Cache|*|RECURSE
+safe|%AppData%\Code - Insiders\GPUCache|*|RECURSE
+safe|%AppData%\Code - Insiders\DawnCache|*|RECURSE
+safe|%AppData%\Code - Insiders\CachedData|*|RECURSE
+safe|%AppData%\Code - Insiders\CachedExtensions|*|RECURSE
+safe|%AppData%\Code - Insiders\CachedExtensionVSIXs|*|RECURSE
+safe|%AppData%\Code - Insiders\Crashpad\completed|*|RECURSE
+safe|%AppData%\Code - Insiders\logs|*|RECURSE
+safe|%AppData%\VSCodium\Cache|*|RECURSE
+safe|%AppData%\VSCodium\Code Cache|*|RECURSE
+safe|%AppData%\VSCodium\GPUCache|*|RECURSE
+safe|%AppData%\VSCodium\DawnCache|*|RECURSE
+safe|%AppData%\VSCodium\CachedData|*|RECURSE
+safe|%AppData%\VSCodium\CachedExtensions|*|RECURSE
+safe|%AppData%\VSCodium\CachedExtensionVSIXs|*|RECURSE
+safe|%AppData%\VSCodium\Crashpad\completed|*|RECURSE
+safe|%AppData%\VSCodium\logs|*|RECURSE
+safe|%AppData%\Cursor\Cache|*|RECURSE
+safe|%AppData%\Cursor\Code Cache|*|RECURSE
+safe|%AppData%\Cursor\GPUCache|*|RECURSE
+safe|%AppData%\Cursor\DawnCache|*|RECURSE
+safe|%AppData%\Cursor\CachedData|*|RECURSE
+safe|%AppData%\Cursor\CachedExtensions|*|RECURSE
+safe|%AppData%\Cursor\CachedExtensionVSIXs|*|RECURSE
+safe|%AppData%\Cursor\Crashpad\completed|*|RECURSE
+safe|%AppData%\Cursor\logs|*|RECURSE
+safe|%AppData%\WhatsApp\Cache|*|RECURSE
+safe|%AppData%\WhatsApp\Code Cache|*|RECURSE
+safe|%AppData%\WhatsApp\GPUCache|*|RECURSE
+safe|%AppData%\WhatsApp\DawnCache|*|RECURSE
+safe|%AppData%\WhatsApp\Crashpad\completed|*|RECURSE
+safe|%AppData%\WhatsApp\logs|*|RECURSE
+safe|%AppData%\Mattermost\Cache|*|RECURSE
+safe|%AppData%\Mattermost\Code Cache|*|RECURSE
+safe|%AppData%\Mattermost\GPUCache|*|RECURSE
+safe|%AppData%\Mattermost\DawnCache|*|RECURSE
+safe|%AppData%\Mattermost\Crashpad\completed|*|RECURSE
+safe|%AppData%\Mattermost\logs|*|RECURSE
+safe|%AppData%\Insomnia\Cache|*|RECURSE
+safe|%AppData%\Insomnia\Code Cache|*|RECURSE
+safe|%AppData%\Insomnia\GPUCache|*|RECURSE
+safe|%AppData%\Insomnia\DawnCache|*|RECURSE
+safe|%AppData%\Insomnia\Crashpad\completed|*|RECURSE
+safe|%AppData%\Insomnia\logs|*|RECURSE
+safe|%AppData%\slobs-client\Cache|*|RECURSE
+safe|%AppData%\slobs-client\Code Cache|*|RECURSE
+safe|%AppData%\slobs-client\GPUCache|*|RECURSE
+safe|%AppData%\slobs-client\DawnCache|*|RECURSE
+safe|%AppData%\slobs-client\Crashpad\completed|*|RECURSE
+safe|%AppData%\slobs-client\logs|*|RECURSE
+safe|%AppData%\Lens\Cache|*|RECURSE
+safe|%AppData%\Lens\Code Cache|*|RECURSE
+safe|%AppData%\Lens\GPUCache|*|RECURSE
+safe|%AppData%\Lens\DawnCache|*|RECURSE
+safe|%AppData%\Lens\Crashpad\completed|*|RECURSE
+safe|%AppData%\Lens\logs|*|RECURSE
+safe|%AppData%\Trello\Cache|*|RECURSE
+safe|%AppData%\Trello\Code Cache|*|RECURSE
+safe|%AppData%\Trello\GPUCache|*|RECURSE
+safe|%AppData%\Trello\DawnCache|*|RECURSE
+safe|%AppData%\Trello\Crashpad\completed|*|RECURSE
+safe|%AppData%\Trello\logs|*|RECURSE
+safe|%AppData%\Todoist\Cache|*|RECURSE
+safe|%AppData%\Todoist\Code Cache|*|RECURSE
+safe|%AppData%\Todoist\GPUCache|*|RECURSE
+safe|%AppData%\Todoist\DawnCache|*|RECURSE
+safe|%AppData%\Todoist\Crashpad\completed|*|RECURSE
+safe|%AppData%\Todoist\logs|*|RECURSE
+safe|%AppData%\Linear\Cache|*|RECURSE
+safe|%AppData%\Linear\Code Cache|*|RECURSE
+safe|%AppData%\Linear\GPUCache|*|RECURSE
+safe|%AppData%\Linear\DawnCache|*|RECURSE
+safe|%AppData%\Linear\Crashpad\completed|*|RECURSE
+safe|%AppData%\Linear\logs|*|RECURSE
+safe|%AppData%\Claude\Cache|*|RECURSE
+safe|%AppData%\Claude\Code Cache|*|RECURSE
+safe|%AppData%\Claude\GPUCache|*|RECURSE
+safe|%AppData%\Claude\DawnCache|*|RECURSE
+safe|%AppData%\Claude\Crashpad\completed|*|RECURSE
+safe|%AppData%\Claude\logs|*|RECURSE
+
+# Microsoft Teams (new), Outlook, Office
+safe|%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Cache|*|RECURSE
+safe|%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Code Cache|*|RECURSE
+safe|%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Office\16.0\OfficeFileCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Office\OTele|*|RECURSE
+safe|%LocalAppData%\Microsoft\Outlook\RoamCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\Temporary Internet Files|*|RECURSE
+safe|%LocalAppData%\Microsoft\OneDrive\logs|*|RECURSE
+safe|%LocalAppData%\Microsoft\EdgeWebView\Cache|*|RECURSE
+
+# Telegram, Viber, Spotify, media
+safe|%AppData%\Telegram Desktop\tdata\user_data|*|RECURSE
+safe|%AppData%\Telegram Desktop\tdata\emoji|*|RECURSE
+safe|%AppData%\ViberPC\*\thumbnails|*|RECURSE
+safe|%LocalAppData%\Spotify\Data|*|RECURSE
+safe|%LocalAppData%\Spotify\Storage|*|RECURSE
+safe|%LocalAppData%\Spotify\Browser|*|RECURSE
+safe|%LocalAppData%\Packages\SpotifyAB.SpotifyMusic_zpdnekdrzrea0\LocalCache\Spotify\Data|*|RECURSE
+safe|%AppData%\vlc\art|*|RECURSE
+safe|%AppData%\Apple Computer\iTunes\Cache|*|RECURSE
+safe|%AppData%\Kodi\userdata\Thumbnails|*|RECURSE
+safe|%AppData%\Adobe\Common\Media Cache Files|*|RECURSE
+safe|%AppData%\Adobe\Common\Media Cache|*|RECURSE
+safe|%AppData%\Adobe\Common\Peak Files|*|RECURSE
+safe|%LocalAppData%\Adobe\Acrobat\DC\Cache|*|RECURSE
+safe|%LocalAppData%\Temp\Adobe|*|RECURSE
+safe|%AppData%\Blackmagic Design\DaVinci Resolve\Support\CacheClip|*|RECURSE
+safe|%LocalAppData%\Temp\ImageMagick|*|RECURSE
+
+# Game launchers and stores (caches, shader caches, logs — never games or saves)
+safe|%LocalAppData%\Steam\htmlcache|*|RECURSE
+safe|%LocalAppData%\Steam\logs|*|RECURSE
+safe|%LocalAppData%\Steam\htmlcache\Cache|*|RECURSE
+safe|%LocalAppData%\EpicGamesLauncher\Saved\webcache|*|RECURSE
+safe|%LocalAppData%\EpicGamesLauncher\Saved\webcache_4147|*|RECURSE
+safe|%LocalAppData%\EpicGamesLauncher\Saved\webcache_4430|*|RECURSE
+safe|%LocalAppData%\EpicGamesLauncher\Saved\Logs|*|RECURSE
+safe|%LocalAppData%\EpicGamesLauncher\Saved\Crashes|*|RECURSE
+safe|%LocalAppData%\UnrealEngine\Common\DerivedDataCache|*|RECURSE
+safe|%LocalAppData%\Battle.net\Cache|*|RECURSE
+safe|%LocalAppData%\Battle.net\Logs|*|RECURSE
+safe|%ProgramData%\Battle.net\Setup\logs|*|RECURSE
+safe|%LocalAppData%\Origin\Origin\Logs|*|RECURSE
+safe|%LocalAppData%\Electronic Arts\EA Desktop\Cache|*|RECURSE
+safe|%LocalAppData%\Electronic Arts\EA Desktop\Logs|*|RECURSE
+safe|%LocalAppData%\Ubisoft Game Launcher\cache|*|RECURSE
+safe|%LocalAppData%\Ubisoft Game Launcher\logs|*|RECURSE
+safe|%LocalAppData%\GOG.com\Galaxy\webcache|*|RECURSE
+safe|%ProgramData%\GOG.com\Galaxy\logs|*|RECURSE
+safe|%LocalAppData%\Riot Games\Riot Client\Logs|*|RECURSE
+safe|%LocalAppData%\Riot Games\Riot Client\UX\GPUCache|*|RECURSE
+safe|%LocalAppData%\Roblox\logs|*|RECURSE
+safe|%LocalAppData%\Roblox\Downloads|*|RECURSE
+safe|%LocalAppData%\Roblox\http|*|RECURSE
+safe|%AppData%\.minecraft\logs|*|RECURSE
+safe|%AppData%\.minecraft\crash-reports|*|RECURSE
+safe|%AppData%\.minecraft\webcache2|*|RECURSE
+safe|%LocalAppData%\FiveM\FiveM.app\logs|*|RECURSE
+safe|%LocalAppData%\FiveM\FiveM.app\data\cache|*|RECURSE
+safe|%LocalAppData%\FiveM\FiveM.app\data\server-cache|*|RECURSE
+safe|%LocalAppData%\FiveM\FiveM.app\data\server-cache-priv|*|RECURSE
+safe|%LocalAppData%\FiveM\FiveM.app\crashes|*|RECURSE
+
+# GPU, DirectX and driver caches
+safe|%LocalAppData%\D3DSCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA\DXCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA\GLCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA\ComputeCache|*|RECURSE
+safe|%ProgramData%\NVIDIA Corporation\NV_Cache|*|RECURSE
+safe|%LocalAppData%\AMD\DxCache|*|RECURSE
+safe|%LocalAppData%\AMD\GLCache|*|RECURSE
+safe|%LocalAppData%\AMD\VkCache|*|RECURSE
+safe|%LocalAppData%\Intel\ShaderCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\DirectX Shader Cache|*|RECURSE
+safe|%LocalAppData%\NVIDIA Corporation\NVIDIA GeForce Experience\CefCache|*|RECURSE
+safe|%LocalAppData%\NVIDIA Corporation\NVIDIA app\CefCache|*|RECURSE
+
+# Developer tools: package and build caches (re-downloaded on demand)
+safe|%LocalAppData%\npm-cache|*|RECURSE
+safe|%AppData%\npm-cache|*|RECURSE
+safe|%LocalAppData%\Yarn\Cache|*|RECURSE
+safe|%LocalAppData%\pnpm-cache|*|RECURSE
+safe|%LocalAppData%\pnpm\store|*|RECURSE
+safe|%LocalAppData%\pip\Cache|*|RECURSE
+safe|%LocalAppData%\pip\cache|*|RECURSE
+safe|%LocalAppData%\pypoetry\Cache|*|RECURSE
+safe|%LocalAppData%\uv\cache|*|RECURSE
+safe|%LocalAppData%\NuGet\v3-cache|*|RECURSE
+safe|%LocalAppData%\NuGet\plugins-cache|*|RECURSE
+safe|%LocalAppData%\NuGet\Cache|*|RECURSE
+safe|%LocalAppData%\NuGet\http-cache|*|RECURSE
+safe|%UserProfile%\.cargo\registry\cache|*|RECURSE
+safe|%UserProfile%\.cargo\registry\src|*|RECURSE
+safe|%UserProfile%\.cargo\git\checkouts|*|RECURSE
+safe|%UserProfile%\.gradle\caches|*|RECURSE
+safe|%UserProfile%\.gradle\daemon|*|RECURSE
+safe|%UserProfile%\.gradle\native|*|RECURSE
+safe|%LocalAppData%\Docker\log|*|RECURSE
+safe|%UserProfile%\.cache|*|RECURSE
+safe|%UserProfile%\.nv\ComputeCache|*|RECURSE
+safe|%LocalAppData%\go-build|*|RECURSE
+safe|%UserProfile%\go\pkg\mod\cache|*|RECURSE
+safe|%LocalAppData%\Microsoft\VisualStudio\*\ComponentModelCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\VisualStudio\*\ImageLibrary|*|RECURSE
+safe|%LocalAppData%\Microsoft\VSApplicationInsights|*|RECURSE
+safe|%LocalAppData%\Microsoft\WebsiteCache|*|RECURSE
+safe|%LocalAppData%\JetBrains\*\caches|*|RECURSE
+safe|%LocalAppData%\JetBrains\*\log|*|RECURSE
+safe|%LocalAppData%\JetBrains\*\tmp|*|RECURSE
+safe|%LocalAppData%\JetBrains\*\index|*|RECURSE
+safe|%LocalAppData%\Google\AndroidStudio*\caches|*|RECURSE
+safe|%LocalAppData%\Google\AndroidStudio*\log|*|RECURSE
+safe|%UserProfile%\.android\cache|*|RECURSE
+safe|%UserProfile%\.android\build-cache|*|RECURSE
+safe|%LocalAppData%\Temp\chocolatey|*|RECURSE
+safe|%ProgramData%\chocolatey\logs|*|RECURSE
+safe|%LocalAppData%\Temp\WinGet|*|RECURSE
+safe|%LocalAppData%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir|*|RECURSE
+safe|%LocalAppData%\node-gyp\Cache|*|RECURSE
+safe|%LocalAppData%\electron\Cache|*|RECURSE
+safe|%LocalAppData%\electron-builder\Cache|*|RECURSE
+safe|%LocalAppData%\Temp\cypress|*|RECURSE
+safe|%LocalAppData%\Temp\Low|*|RECURSE
+
+# Windows: temporary and diagnostic data (the OS recreates it)
+safe|%LocalAppData%\Temp|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\INetCache|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\WER|*|RECURSE
+safe|%LocalAppData%\Microsoft\Windows\Explorer|thumbcache_*.db;iconcache_*.db
+safe|%LocalAppData%\CrashDumps|*|RECURSE
+safe|%LocalAppData%\Microsoft\Terminal Server Client\Cache|*|RECURSE
+safe|%ProgramData%\Microsoft\Windows\WER\ReportArchive|*|RECURSE
+safe|%ProgramData%\Microsoft\Windows\WER\ReportQueue|*|RECURSE
+safe|%ProgramData%\Microsoft\Windows\WER\Temp|*|RECURSE
+safe|%ProgramData%\Microsoft\Diagnosis\ETLLogs|*|RECURSE
+safe|%ProgramData%\Microsoft\Search\Data\Applications\Windows\GatherLogs|*|RECURSE
+safe|%WinDir%\Temp|*|RECURSE
+safe|%WinDir%\Logs\CBS|*|RECURSE
+safe|%WinDir%\Logs\WindowsUpdate|*|RECURSE
+safe|%WinDir%\SoftwareDistribution\Download|*|RECURSE
+safe|%WinDir%\SoftwareDistribution\DeliveryOptimization|*|RECURSE
+safe|%WinDir%\Minidump|*|RECURSE
+safe|%WinDir%\LiveKernelReports|*.dmp|RECURSE
+safe|%WinDir%\Panther|*|RECURSE
+safe|%WinDir%\Logs\SIH|*|RECURSE
+safe|%WinDir%\ServiceProfiles\LocalService\AppData\Local\FontCache|*.dat
+safe|%WinDir%\System32\LogFiles\setupcln|*|RECURSE
+safe|%WinDir%\Downloaded Program Files|*
+safe|%WinDir%\System32\config\systemprofile\AppData\Local\Microsoft\Windows\INetCache|*|RECURSE
+
+# ===== Never delete =====
+
+# Credentials, keys and wallets
+unsafe|%UserProfile%\.ssh|*|RECURSE
+unsafe|%UserProfile%\.gnupg|*|RECURSE
+unsafe|%UserProfile%\.aws|*|RECURSE
+unsafe|%UserProfile%\.kube|*|RECURSE
+unsafe|%UserProfile%\.azure|*|RECURSE
+unsafe|%UserProfile%\.config\gcloud|*|RECURSE
+unsafe|%AppData%\gcloud|*|RECURSE
+unsafe|%UserProfile%\.docker|config.json;*.pem;*.key|
+unsafe|%UserProfile%|.npmrc;.git-credentials;.netrc;.pypirc;_netrc|
+unsafe|%UserProfile%\.config\gh|*|RECURSE
+unsafe|%AppData%\GitHub CLI|*|RECURSE
+unsafe|%AppData%\Bitcoin|*|RECURSE
+unsafe|%AppData%\Ethereum|*|RECURSE
+unsafe|%AppData%\Electrum|*|RECURSE
+unsafe|%AppData%\Exodus|*|RECURSE
+unsafe|%AppData%\atomic|*|RECURSE
+unsafe|%AppData%\KeePass|*|RECURSE
+unsafe|%AppData%\Bitwarden|*|RECURSE
+unsafe|%AppData%\1Password|*.1pux;*.opvault;*.agilekeychain;*.sqlite|
+unsafe|%LocalAppData%\1Password|*.1pux;*.opvault;*.sqlite|
+unsafe|%AppData%\WinSCP.ini|*|
+unsafe|%AppData%\FileZilla|*|RECURSE
+unsafe|%AppData%\Telegram Desktop\tdata|key_datas;D877F783D5D3EF8C*;map*|
+unsafe|%AppData%\Signal|config.json;sql|RECURSE
+unsafe|*|wallet.dat;*.kdbx;*.kdb;*.keystore;id_rsa;id_ed25519;id_ecdsa;*.pfx;*.p12;*.wallet;*.ppk;*.pem;*.gpg;*.asc;*.1pif;*.opvault;*.seed|
+
+# Browser profile data (logins, cookies, history, bookmarks, extensions, sync state)
+unsafe|%LocalAppData%\Google\Chrome\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Google\Chrome\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Google\Chrome\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome\User Data\*\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Google\Chrome Beta\User Data\*\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Edge\User Data\*\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\BraveSoftware\Brave-Browser\User Data\*\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\Vivaldi\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Vivaldi\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Vivaldi\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Vivaldi\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Vivaldi\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Vivaldi\User Data\*\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Yandex\YandexBrowser\User Data\*\Local Storage|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera Stable|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%AppData%\Opera Software\Opera Stable\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%AppData%\Opera Software\Opera Stable\Local Extension Settings|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera Stable\Sync Data|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera Stable\IndexedDB|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera Stable\Local Storage|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera GX Stable|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%AppData%\Opera Software\Opera GX Stable\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%AppData%\Opera Software\Opera GX Stable\Local Extension Settings|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera GX Stable\Sync Data|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera GX Stable\IndexedDB|*|RECURSE
+unsafe|%AppData%\Opera Software\Opera GX Stable\Local Storage|*|RECURSE
+unsafe|%LocalAppData%\Chromium\User Data\*|Login Data;Login Data For Account;Cookies;History;Bookmarks;Web Data;Preferences;Secure Preferences;Favicons;Shortcuts;Top Sites;Affiliation Database|
+unsafe|%LocalAppData%\Chromium\User Data\*\Network|Cookies;Network Persistent State;Reporting and NEL;TransportSecurity|
+unsafe|%LocalAppData%\Chromium\User Data\*\Local Extension Settings|*|RECURSE
+unsafe|%LocalAppData%\Chromium\User Data\*\Sync Data|*|RECURSE
+unsafe|%LocalAppData%\Chromium\User Data\*\IndexedDB|*|RECURSE
+unsafe|%LocalAppData%\Chromium\User Data\*\Local Storage|*|RECURSE
+unsafe|%AppData%\Mozilla\Firefox\Profiles\*|logins.json;key4.db;key3.db;cert9.db;cookies.sqlite;places.sqlite;formhistory.sqlite;prefs.js;permissions.sqlite;extensions.json;storage.sqlite|
+unsafe|%AppData%\Mozilla\Firefox\Profiles\*\storage|*|RECURSE
+
+# Messenger and application data stores
+unsafe|%AppData%\discord\Local Storage|*|RECURSE
+unsafe|%AppData%\discord\IndexedDB|*|RECURSE
+unsafe|%AppData%\Slack\storage|*|RECURSE
+unsafe|%AppData%\Slack\IndexedDB|*|RECURSE
+unsafe|%AppData%\Code\User|*|RECURSE
+unsafe|%AppData%\Code\Backups|*|RECURSE
+unsafe|%AppData%\Cursor\User|*|RECURSE
+unsafe|%UserProfile%\.cargo\bin|*|RECURSE
+unsafe|%UserProfile%\.cargo|credentials.toml;credentials;config.toml|
+unsafe|%UserProfile%\.rustup|*|RECURSE
+unsafe|%UserProfile%\.gradle|gradle.properties|
+unsafe|%UserProfile%\.m2|settings.xml;settings-security.xml|
+
+# Saves and user content of games and launchers
+unsafe|%UserProfile%\Saved Games|*|RECURSE
+unsafe|%UserProfile%\Documents|*|RECURSE
+unsafe|%UserProfile%\Desktop|*|RECURSE
+unsafe|%UserProfile%\Pictures|*|RECURSE
+unsafe|%UserProfile%\Videos|*|RECURSE
+unsafe|%UserProfile%\Music|*|RECURSE
+unsafe|%AppData%\.minecraft\saves|*|RECURSE
+unsafe|%AppData%\.minecraft|options.txt;launcher_profiles.json;launcher_accounts.json|
+unsafe|%LocalAppData%\Steam|loginusers.vdf;config.vdf|
+unsafe|%AppData%\Microsoft\Credentials|*|RECURSE
+unsafe|%AppData%\Microsoft\Protect|*|RECURSE
+unsafe|%AppData%\Microsoft\Crypto|*|RECURSE
+unsafe|%AppData%\Microsoft\SystemCertificates|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Credentials|*|RECURSE
+unsafe|%LocalAppData%\Microsoft\Vault|*|RECURSE

@@ -101,6 +101,9 @@ pub fn startup(cfg: &Config) {
         return;
     }
     std::thread::sleep(std::time::Duration::from_secs(25)); // let the desktop settle first
+    if cfg.intel_enabled {
+        crate::catalog::refresh(Config::now_unix());
+    }
     let total = scan_total(&auto_categories(cfg), cfg);
     if cfg.startup_notify && total.bytes >= u64::from(cfg.notify_threshold_mb) * 1024 * 1024 {
         let (t, b) = msg(cfg.lang, "found", &fmt_bytes(total.bytes));

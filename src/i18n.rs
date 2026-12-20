@@ -163,6 +163,16 @@ const T: &[(&str, &str, &str)] = &[
         "Места, которые сама Microsoft считает безопасными для очистки",
     ),
     (
+        "n.db_catalog",
+        "Caches of known apps (WinCleaner catalog)",
+        "Кэши известных программ (каталог WinCleaner)",
+    ),
+    (
+        "d.db_catalog",
+        "Listed in the WinCleaner catalog — check before deleting",
+        "Есть в каталоге WinCleaner — проверьте перед удалением",
+    ),
+    (
         "n.db_community",
         "Other apps' caches (community lists)",
         "Кэши других программ (списки сообщества)",
@@ -223,6 +233,7 @@ mod tests {
             "junk_files",
             "large_files",
             "db_ms",
+            "db_catalog",
             "db_community",
         ] {
             assert!(cat_name(Lang::Ru, id).is_some(), "{id}");
