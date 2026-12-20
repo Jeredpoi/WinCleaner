@@ -1,9 +1,10 @@
 //! The "Cleaner" tab: start → scanning → results → cleaning → done (+ the file card).
 
 use super::icons::{self, Icon};
+use super::select;
 use super::theme::{self, Pal, alpha, anim, mix};
 use super::widgets::{self, Btn, Check, Kind, button, mono, semi, text};
-use super::{App, FileRow, Msg, Page, Phase, Row, Sort, Suspect};
+use super::{App, Msg, Page, Phase, Row, Sort};
 use crate::config::{Config, Lang};
 use crate::db::{Advice, Db};
 use crate::i18n;
@@ -16,7 +17,6 @@ use eframe::egui::{
     self, Align, Align2, CornerRadius, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
@@ -52,7 +52,7 @@ pub fn group_name(l: Lang, g: Group) -> &'static str {
     }
 }
 
-fn group_icon(g: Group) -> Icon {
+pub fn group_icon(g: Group) -> Icon {
     match g {
         Group::System => Icon::System,
         Group::Browsers => Icon::Globe,
@@ -63,7 +63,7 @@ fn group_icon(g: Group) -> Icon {
     }
 }
 
-fn cat_icon(c: &Category) -> Icon {
+pub fn cat_icon(c: &Category) -> Icon {
     match c.id.as_str() {
         "recycle_bin" => Icon::Trash,
         "app_steam" => Icon::Games,
@@ -103,6 +103,7 @@ impl App {
 
     fn start_ui(&mut self, ui: &mut Ui, now: f64) {
         let (p, l) = (self.p, self.l());
+        let ru = l == Lang::Ru;
         self.header(
             ui,
             l.tr("Очистка", "Cleaner"),
@@ -116,89 +117,99 @@ impl App {
             self.empty_state(ui, l.tr("Диски не найдены", "No drives found"), "");
             return;
         }
-        // Drive cards.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::GAP;
-            let n = self.drives.len().min(3) as f32;
-            let w = (ui.available_width() - theme::GAP * (n - 1.0)) / n;
-            for i in 0..self.drives.len().min(3) {
-                let d = self.drives[i].clone();
-                let sel = i == self.sel_drive;
-                let (rect, r) = ui.allocate_exact_size(vec2(w, 76.0), Sense::click());
-                let h = anim(ui.ctx(), r.id.with("h"), r.hovered(), 0.10);
-                let s = anim(ui.ctx(), r.id.with("s"), sel, 0.14);
-                let pt = ui.painter();
-                pt.rect(
-                    rect,
-                    CornerRadius::same(theme::R_CARD),
-                    mix(p.bg2, p.bg3, h * 0.6),
-                    Stroke::new(1.0 + s, mix(p.line, p.acc, s)),
-                    StrokeKind::Inside,
-                );
-                icons::draw(
-                    pt,
-                    Icon::Disk,
-                    pos2(rect.left() + 28.0, rect.top() + 26.0),
-                    24.0,
-                    mix(p.t3, p.acc, s),
-                );
-                pt.text(
-                    pos2(rect.left() + 52.0, rect.top() + 18.0),
-                    Align2::LEFT_CENTER,
-                    self.drive_name(&d),
-                    FontId::new(14.0, theme::semi()),
-                    p.t1,
-                );
-                pt.text(
-                    pos2(rect.left() + 52.0, rect.top() + 36.0),
-                    Align2::LEFT_CENTER,
-                    format!(
-                        "{} / {}",
-                        fmt_size(l == crate::config::Lang::Ru, d.used()),
-                        fmt_size(l == crate::config::Lang::Ru, d.total)
-                    ),
-                    FontId::monospace(11.5),
-                    p.t3,
-                );
-                pt.text(
-                    pos2(rect.right() - 12.0, rect.top() + 18.0),
-                    Align2::RIGHT_CENTER,
-                    format!(
-                        "{} {}",
-                        fmt_size(l == crate::config::Lang::Ru, d.free),
-                        l.tr("свободно", "free")
-                    ),
-                    FontId::monospace(11.5),
-                    p.t2,
-                );
-                let frac = d.used() as f32 / d.total.max(1) as f32;
-                let bar = Rect::from_min_size(
-                    pos2(rect.left() + 12.0, rect.bottom() - 16.0),
-                    vec2(rect.width() - 24.0, 4.0),
-                );
-                pt.rect_filled(bar, CornerRadius::same(2), p.bg3);
-                pt.rect_filled(
-                    Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)),
-                    CornerRadius::same(2),
-                    mix(p.acc, p.me, ((frac - 0.85) / 0.15).clamp(0.0, 1.0)),
-                );
-                widgets::focus_ring(ui, &p, &r, rect, theme::R_CARD);
-                widgets::pointer(&r);
-                if r.clicked() {
-                    self.sel_drive = i;
+        // Drive cards: as many per row as fit (never fewer drives than exist).
+        let top = ui.cursor().min;
+        let n = self.drives.len();
+        let gap = theme::GAP;
+        let cols = (((ui.available_width() + gap) / (250.0 + gap)).floor() as usize).clamp(1, n);
+        let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
+        for chunk in (0..n).collect::<Vec<_>>().chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for &i in chunk {
+                    let d = self.drives[i].clone();
+                    let sel = i == self.sel_drive;
+                    let (rect, r) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
+                    let h = anim(ui.ctx(), r.id.with("h"), r.hovered(), theme::T_HOVER);
+                    let s = anim(ui.ctx(), r.id.with("s"), sel, theme::T_TOGGLE);
+                    let pt = ui.painter();
+                    pt.rect(
+                        rect,
+                        CornerRadius::same(theme::R_CARD),
+                        mix(mix(p.bg2, p.bg3, h * 0.6), mix(p.bg2, p.acc, 0.07), s),
+                        Stroke::new(1.0, mix(p.line, p.acc, s)),
+                        StrokeKind::Inside,
+                    );
+                    icons::draw(
+                        pt,
+                        Icon::Disk,
+                        pos2(rect.left() + 30.0, rect.top() + 30.0),
+                        24.0,
+                        mix(p.t3, p.acc, s),
+                    );
+                    // Name and free space share one baseline.
+                    pt.text(
+                        pos2(rect.left() + 54.0, rect.top() + 22.0),
+                        Align2::LEFT_CENTER,
+                        self.drive_name(&d),
+                        FontId::new(14.0, theme::semi()),
+                        p.t1,
+                    );
+                    pt.text(
+                        pos2(rect.right() - 14.0, rect.top() + 22.0),
+                        Align2::RIGHT_CENTER,
+                        format!("{} {}", l.tr("Свободно", "Free"), fmt_size(ru, d.free)),
+                        FontId::monospace(11.5),
+                        p.t1,
+                    );
+                    pt.text(
+                        pos2(rect.left() + 54.0, rect.top() + 42.0),
+                        Align2::LEFT_CENTER,
+                        format!(
+                            "{} {} {} {}",
+                            l.tr("Занято", "Used"),
+                            fmt_size(ru, d.used()),
+                            l.tr("из", "of"),
+                            fmt_size(ru, d.total)
+                        ),
+                        FontId::monospace(11.5),
+                        p.t3,
+                    );
+                    let frac = d.used() as f32 / d.total.max(1) as f32;
+                    let bar = Rect::from_min_size(
+                        pos2(rect.left() + 14.0, rect.bottom() - 16.0),
+                        vec2(rect.width() - 28.0, 4.0),
+                    );
+                    pt.rect_filled(bar, CornerRadius::same(2), p.bg3);
+                    pt.rect_filled(
+                        Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)),
+                        CornerRadius::same(2),
+                        mix(p.acc, p.me, ((frac - 0.85) / 0.15).clamp(0.0, 1.0)),
+                    );
+                    widgets::focus_ring(ui, &p, &r, rect, theme::R_CARD);
+                    widgets::pointer(&r);
+                    if r.clicked() {
+                        self.sel_drive = i;
+                    }
                 }
-            }
-        });
-        ui.add_space(theme::GAP);
+            });
+            ui.add_space(gap - 4.0);
+        }
+        self.anchors.insert(
+            "drives",
+            Rect::from_min_max(top, pos2(ui.min_rect().right(), ui.cursor().min.y - 8.0)),
+        );
+        ui.add_space(4.0);
 
         // What to look for.
+        let top = ui.cursor().min;
         widgets::card(ui, &p, |ui| {
             ui.set_width(ui.available_width());
             ui.label(semi(l.tr("Что искать", "What to look for"), 14.0, p.t1));
             ui.label(text(
                 l.tr(
-                    "Размеры — по итогам прошлого сканирования",
-                    "Sizes come from the previous scan",
+                    "Всё только читается: удаление — отдельным шагом, после вашего подтверждения.",
+                    "Everything is only read: deleting is a separate step, after you confirm.",
                 ),
                 12.0,
                 p.t3,
@@ -219,7 +230,7 @@ impl App {
             ];
             for (i, (g, name)) in items.into_iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.set_height(32.0);
+                    ui.set_height(34.0);
                     let st = if self.scope[i] { Check::On } else { Check::Off };
                     if widgets::checkbox(ui, &p, st, false) {
                         self.scope[i] = !self.scope[i];
@@ -227,22 +238,27 @@ impl App {
                     icons::draw(
                         ui.painter(),
                         group_icon(g),
-                        ui.cursor().min + vec2(10.0, 16.0),
+                        ui.cursor().min + vec2(12.0, 17.0),
                         20.0,
                         p.t2,
                     );
-                    ui.add_space(26.0);
+                    ui.add_space(32.0);
                     ui.label(text(name, 13.0, p.t1));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if g == Group::Drive {
                             ui.label(text(l.tr("+ 3–5 мин", "+ 3–5 min"), 12.0, p.t3));
                         } else if let Some(b) = self.cfg.group_sizes.get(group_key(g)) {
-                            ui.label(mono(fmt_size(l == crate::config::Lang::Ru, *b), 12.0, p.t2));
+                            ui.label(mono(fmt_size(ru, *b), 12.0, p.t2));
+                            ui.label(text(l.tr("в прошлый раз", "last time"), 11.5, p.t3));
                         }
                     });
                 });
             }
         });
+        self.anchors.insert(
+            "scope",
+            Rect::from_min_max(top, pos2(ui.min_rect().right(), ui.cursor().min.y - 8.0)),
+        );
 
         // Bottom: hint + start.
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -258,8 +274,8 @@ impl App {
                 ui.add_space(24.0);
                 ui.label(text(
                     l.tr(
-                        "Средний и низкий уровни не удаляются без вашего согласия",
-                        "Medium and low levels are never deleted without your consent",
+                        "Файлы, в которых вы не уверены, не выбираются сами — решаете вы",
+                        "Anything uncertain is never ticked for you — you decide",
                     ),
                     12.0,
                     p.t3,
@@ -267,7 +283,7 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = format!("{} {}", l.tr("Сканировать", "Scan"), self.drive_label());
                     let any = self.scope.iter().any(|b| *b);
-                    if button(
+                    let r = button(
                         ui,
                         &p,
                         &label,
@@ -278,9 +294,9 @@ impl App {
                             disabled: !any,
                             ..Btn::default()
                         },
-                    )
-                    .clicked()
-                    {
+                    );
+                    self.anchors.insert("scan", r.rect);
+                    if r.clicked() {
                         self.start_scan(now);
                     }
                     if !self.rows.is_empty()
@@ -305,13 +321,14 @@ impl App {
                 let off = crate::sys::local_offset_secs();
                 ui.label(text(
                     format!(
-                        "{} {} {}: {} · {} {}",
+                        "{} {} {}: {} {} · {} {}",
                         l.tr("Прошлое сканирование", "Last scan"),
                         crate::util::fmt_day(self.cfg.last_scan_unix, off),
                         crate::util::fmt_hm(self.cfg.last_scan_unix, off),
-                        fmt_size(l == crate::config::Lang::Ru, self.cfg.last_found_bytes),
+                        l.tr("найдено", "found"),
+                        fmt_size(ru, self.cfg.last_found_bytes),
                         l.tr("очищено", "cleaned"),
-                        fmt_size(l == crate::config::Lang::Ru, self.cfg.last_freed_bytes),
+                        fmt_size(ru, self.cfg.last_freed_bytes),
                     ),
                     12.0,
                     p.t3,
@@ -320,7 +337,7 @@ impl App {
         });
     }
 
-    fn empty_state(&self, ui: &mut Ui, title: &str, sub: &str) {
+    pub fn empty_state(&self, ui: &mut Ui, title: &str, sub: &str) {
         let p = self.p;
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
@@ -349,6 +366,11 @@ impl App {
         self.suspect = None;
         self.filter = None;
         self.search.clear();
+        self.search_open = false;
+        self.cache.remove(&drive.root.display().to_string());
+        self.scan_serial += 1;
+        let serial = self.scan_serial;
+        self.scan = super::scanning::ScanVis::begin(now, &self.scope);
         self.sh = Arc::new(scanner::Shared::default());
         self.phase = Phase::Scanning;
         self.phase_t0 = now;
@@ -385,12 +407,23 @@ impl App {
             cats.retain(|c| elevated || !c.needs_admin);
             let skipped = before - cats.len();
             rules::apply_exclusions(&mut cats, &cfg.exclusions);
-            let _ = msg_tx.send(Msg::Started(cats.clone(), Arc::new(db), skipped));
+            let _ = msg_tx.send(Msg::Started(cats.clone(), Arc::new(db), skipped, serial));
             scanner::scan_all(&cats, &Options::from_hours(cfg.min_age_hours), &sh, &tx);
         });
     }
 
-    pub fn on_started(&mut self, cats: Vec<Category>, db: Arc<Db>, skipped: usize, now: f64) {
+    pub fn on_started(
+        &mut self,
+        cats: Vec<Category>,
+        db: Arc<Db>,
+        skipped: usize,
+        serial: u64,
+        now: f64,
+    ) {
+        if serial != self.scan_serial || self.phase != Phase::Scanning {
+            return; // a scan the user already cancelled
+        }
+        self.scan.started = true;
         self.db = db;
         self.skipped_note = skipped > 0;
         self.rows = cats
@@ -406,60 +439,74 @@ impl App {
                 loading: false,
                 cleaned: None,
                 appeared: now,
+                file_limit: 60,
+                want_all: false,
             })
             .collect();
     }
 
     pub fn poll_scan(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        let Some(rx) = self.rx.take() else {
-            return;
-        };
         let mut finished = false;
-        loop {
-            match rx.try_recv() {
-                Ok(Event::Scanned { id, stats }) => {
-                    if let Some(r) = self.rows.iter_mut().find(|r| r.cat.id == id) {
-                        r.stats = stats;
-                        r.scanned = true;
-                        r.appeared = now;
+        if let Some(rx) = self.rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(Event::Scanned { id, stats }) => {
+                        if let Some(r) = self.rows.iter_mut().find(|r| r.cat.id == id) {
+                            r.stats = stats;
+                            r.scanned = true;
+                            r.appeared = now;
+                        }
                     }
-                }
-                Ok(Event::Cleaned { id, stats }) => {
-                    self.cleaned = self.cleaned.merge(stats);
-                    if let Some(r) = self.rows.iter_mut().find(|r| r.cat.id == id) {
-                        r.cleaned = Some(stats);
+                    Ok(Event::Cleaned { id, stats }) => {
+                        self.cleaned = self.cleaned.merge(stats);
+                        if let Some(r) = self.rows.iter_mut().find(|r| r.cat.id == id) {
+                            r.cleaned = Some(stats);
+                        }
                     }
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    finished = true;
-                    break;
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        finished = true;
+                        break;
+                    }
                 }
             }
-        }
-        if self.phase == Phase::Scanning || self.phase == Phase::Cleaning {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        }
-        if !finished {
-            self.rx = Some(rx);
-            return;
+            if !finished {
+                self.rx = Some(rx);
+            }
         }
         match self.phase {
-            Phase::Scanning => self.finish_scan(now),
-            Phase::Cleaning => self.finish_clean(now),
+            Phase::Scanning => {
+                if finished {
+                    self.scan.real_done = true;
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                if self.advance_scan(now) {
+                    self.finish_scan(now);
+                }
+            }
+            Phase::Cleaning => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+                if finished {
+                    self.finish_clean(now);
+                }
+                if self.clean_done_at.is_some_and(|t| now >= t) {
+                    self.clean_done_at = None;
+                    self.phase = Phase::Done;
+                    self.phase_t0 = now;
+                }
+            }
             _ => {}
         }
     }
 
     fn finish_scan(&mut self, now: f64) {
         self.scan_secs = self.scan_started.map_or(0.0, |t| t.elapsed().as_secs_f32());
-        // Medium and "needs review" rows start unticked; the user opts in.
+        // Nothing but Safe categories (the ones the user did not switch off) starts ticked.
         for r in &mut self.rows {
-            if r.cat.special == Special::ReviewOnly || r.cat.trust != Trust::High {
-                r.on = self.cfg.categories.get(&r.cat.id).copied().unwrap_or(false)
-                    && r.cat.special != Special::ReviewOnly;
-            }
+            r.on = r.cat.trust == Trust::High
+                && r.cat.special == Special::None
+                && self.cfg.is_enabled(&r.cat);
         }
         let mut groups = std::collections::BTreeMap::new();
         for r in &self.rows {
@@ -469,6 +516,7 @@ impl App {
         }
         self.cfg.group_sizes = groups;
         self.cfg.last_scan_unix = Config::now_unix();
+        self.results_unix = self.cfg.last_scan_unix;
         self.cfg.last_found_bytes = self.rows.iter().map(|r| r.stats.bytes).sum();
         self.sort_rows();
         self.phase = Phase::Results;
@@ -506,239 +554,7 @@ impl App {
         });
     }
 
-    // --- 2 · scanning ---------------------------------------------------------------------
-
-    fn scanning_ui(&mut self, ui: &mut Ui, now: f64) {
-        let (p, l) = (self.p, self.l());
-        let title = format!(
-            "{} {}",
-            l.tr("Сканирование", "Scanning"),
-            self.drive_label()
-        );
-        let total = self.rows.len().max(1) as f32;
-        let done = self.rows.iter().filter(|r| r.scanned).count() as f32;
-        let t = self.sh.totals();
-        let secs = self.scan_started.map_or(0, |s| s.elapsed().as_secs());
-        let mut cancel = false;
-        self.header(
-            ui,
-            &title,
-            l.tr(
-                "Файлы только читаются. Ничего не изменяется.",
-                "Files are only read. Nothing is changed.",
-            ),
-            |ui| {
-                if button(
-                    ui,
-                    &p,
-                    l.tr("Отменить", "Cancel"),
-                    Kind::Secondary,
-                    Btn::default(),
-                )
-                .clicked()
-                {
-                    cancel = true;
-                }
-            },
-        );
-        if cancel {
-            self.sh
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            self.rows.clear();
-            self.rx = None;
-            self.phase = Phase::Idle;
-            return;
-        }
-        // Overall progress.
-        let frac = widgets::chase(ui.ctx(), egui::Id::unique("scan_prog"), done / total);
-        widgets::card(ui, &p, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(semi(l.tr("Общий прогресс", "Overall progress"), 13.0, p.t1));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(mono(format!("{:.0} %", frac * 100.0), 13.0, p.t1));
-                });
-            });
-            widgets::progress(ui, &p, frac, p.acc, 6.0);
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                stat(
-                    ui,
-                    &p,
-                    l.tr("Найдено", "Found"),
-                    &fmt_size(l == crate::config::Lang::Ru, t.bytes),
-                );
-                ui.add_space(24.0);
-                stat(ui, &p, l.tr("Файлов", "Files"), &group_digits(t.files));
-                ui.add_space(24.0);
-                stat(
-                    ui,
-                    &p,
-                    l.tr("Областей готово", "Areas done"),
-                    &format!("{done:.0}/{total:.0}"),
-                );
-                ui.add_space(24.0);
-                stat(
-                    ui,
-                    &p,
-                    l.tr("Прошло", "Elapsed"),
-                    &format!("{:02}:{:02}", secs / 60, secs % 60),
-                );
-            });
-        });
-        ui.add_space(theme::GAP);
-        if self.skipped_note {
-            self.admin_banner(ui);
-            ui.add_space(theme::GAP);
-        }
-        // Areas + treemap side by side.
-        let w = ui.available_width();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::GAP;
-            ui.allocate_ui_with_layout(
-                vec2((w - theme::GAP) * 0.46, ui.available_height()),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    widgets::card(ui, &p, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(semi(l.tr("Области", "Areas"), 13.0, p.t1));
-                        ui.add_space(4.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("areas")
-                            .max_height(ui.available_height() - 24.0)
-                            .show(ui, |ui| {
-                                for g in GROUPS {
-                                    let rs: Vec<&Row> =
-                                        self.rows.iter().filter(|r| r.cat.group == g).collect();
-                                    if rs.is_empty() {
-                                        continue;
-                                    }
-                                    let ready = rs.iter().all(|r| r.scanned);
-                                    let sum: u64 = rs.iter().map(|r| r.stats.bytes).sum();
-                                    ui.horizontal(|ui| {
-                                        ui.set_height(30.0);
-                                        icons::draw(
-                                            ui.painter(),
-                                            group_icon(g),
-                                            ui.cursor().min + vec2(10.0, 15.0),
-                                            18.0,
-                                            p.t2,
-                                        );
-                                        ui.add_space(26.0);
-                                        ui.label(text(group_name(l, g), 13.0, p.t1));
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                if ready {
-                                                    ui.label(mono(
-                                                        fmt_size(l == crate::config::Lang::Ru, sum),
-                                                        12.0,
-                                                        p.t2,
-                                                    ));
-                                                    ui.label(text(
-                                                        l.tr("Готово", "Done"),
-                                                        12.0,
-                                                        p.hi,
-                                                    ));
-                                                } else {
-                                                    let a = (now * 3.0).sin() as f32 * 0.5 + 0.5;
-                                                    ui.label(text(
-                                                        l.tr("идёт…", "scanning…"),
-                                                        12.0,
-                                                        alpha(p.acc, 0.5 + 0.5 * a),
-                                                    ));
-                                                }
-                                            },
-                                        );
-                                    });
-                                }
-                            });
-                    });
-                },
-            );
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), ui.available_height()),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    widgets::card(ui, &p, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(semi(l.tr("Карта находок", "Findings map"), 13.0, p.t1));
-                        ui.add_space(4.0);
-                        let rect = ui
-                            .allocate_space(vec2(
-                                ui.available_width(),
-                                (ui.available_height() - 24.0).max(120.0),
-                            ))
-                            .1;
-                        self.treemap(ui, rect, now);
-                    });
-                },
-            );
-        });
-    }
-
-    fn treemap(&self, ui: &Ui, rect: Rect, now: f64) {
-        let (p, l) = (self.p, self.l());
-        let mut items: Vec<(&Row, u64)> = self
-            .rows
-            .iter()
-            .filter(|r| r.stats.bytes > 0)
-            .map(|r| (r, r.stats.bytes))
-            .collect();
-        items.sort_by_key(|x| std::cmp::Reverse(x.1));
-        let mut area = rect;
-        let mut left: u64 = items.iter().map(|x| x.1).sum();
-        for (n, (r, b)) in items.iter().enumerate() {
-            if left == 0 {
-                break;
-            }
-            let last = n + 1 == items.len();
-            let share = if last { 1.0 } else { *b as f32 / left as f32 };
-            let horizontal = area.width() >= area.height();
-            let cell = if horizontal {
-                Rect::from_min_size(area.min, vec2(area.width() * share, area.height()))
-            } else {
-                Rect::from_min_size(area.min, vec2(area.width(), area.height() * share))
-            };
-            area = if horizontal {
-                Rect::from_min_max(pos2(cell.right(), area.top()), area.max)
-            } else {
-                Rect::from_min_max(pos2(area.left(), cell.bottom()), area.max)
-            };
-            left -= b;
-            let col = p.trust_color(r.cat.trust);
-            let k = theme::ease_out(((now - r.appeared) as f32 / 0.24).clamp(0.0, 1.0));
-            let c = cell.shrink(1.5);
-            ui.painter().rect(
-                c,
-                CornerRadius::same(6),
-                alpha(col, 0.14 * k),
-                Stroke::new(1.0, alpha(col, 0.5 * k)),
-                StrokeKind::Inside,
-            );
-            if c.width() > 70.0 && c.height() > 34.0 {
-                let name = self.cat_title(&r.cat);
-                let clip = ui.painter().with_clip_rect(c.shrink(4.0));
-                clip.text(
-                    c.min + vec2(8.0, 8.0),
-                    Align2::LEFT_TOP,
-                    name,
-                    FontId::new(12.0, theme::semi()),
-                    p.t1,
-                );
-                clip.text(
-                    c.min + vec2(8.0, 24.0),
-                    Align2::LEFT_TOP,
-                    fmt_size(l == crate::config::Lang::Ru, *b),
-                    FontId::monospace(11.5),
-                    p.t2,
-                );
-            }
-        }
-    }
-
-    fn admin_banner(&mut self, ui: &mut Ui) {
+    pub fn admin_banner(&mut self, ui: &mut Ui) {
         let (p, l) = (self.p, self.l());
         let mut dismiss = false;
         egui::Frame::new()
@@ -779,796 +595,9 @@ impl App {
         }
     }
 
-    // --- 3 · results ----------------------------------------------------------------------
-
-    fn selected_bytes(&self) -> (u64, u64, usize) {
-        let (mut bytes, mut files, mut cats) = (0u64, 0u64, 0usize);
-        for r in &self.rows {
-            if r.cat.special == Special::ReviewOnly {
-                if let Some(fs) = &r.files {
-                    let sel: Vec<_> = fs.iter().filter(|f| f.on).collect();
-                    if !sel.is_empty() {
-                        cats += 1;
-                    }
-                    bytes += sel.iter().map(|f| f.info.size).sum::<u64>();
-                    files += sel.len() as u64;
-                }
-            } else if r.on && r.stats.bytes > 0 {
-                bytes += r.stats.bytes;
-                files += r.stats.files;
-                cats += 1;
-            }
-        }
-        (bytes, files, cats)
-    }
-
-    fn results_ui(&mut self, ui: &mut Ui, now: f64) {
-        let (p, l) = (self.p, self.l());
-        let title = format!("{} · {}", l.tr("Результаты", "Results"), self.drive_label());
-        let mut rescan = false;
-        self.header(
-            ui,
-            &title,
-            l.tr(
-                "Проверьте список. Снимите галочки с того, что хотите оставить.",
-                "Review the list. Untick whatever you want to keep.",
-            ),
-            |ui| {
-                if button(
-                    ui,
-                    &p,
-                    l.tr("Сканировать снова", "Scan again"),
-                    Kind::Secondary,
-                    Btn {
-                        icon: Some(Icon::Restore),
-                        ..Btn::default()
-                    },
-                )
-                .clicked()
-                {
-                    rescan = true;
-                }
-            },
-        );
-        if rescan {
-            self.start_scan(now);
-            return;
-        }
-        let total: u64 = self.rows.iter().map(|r| r.stats.bytes).sum();
-        let sums: Vec<(Trust, u64)> = [Trust::High, Trust::Medium, Trust::Low]
-            .into_iter()
-            .map(|t| {
-                (
-                    t,
-                    self.rows
-                        .iter()
-                        .filter(|r| r.cat.trust == t)
-                        .map(|r| r.stats.bytes)
-                        .sum(),
-                )
-            })
-            .collect();
-        let by = |t: Trust| -> u64 { sums.iter().find(|s| s.0 == t).map_or(0, |s| s.1) };
-        let low_hidden: u64 = self
-            .rows
-            .iter()
-            .filter_map(|r| r.files.as_ref())
-            .flat_map(|f| f.iter())
-            .filter(|f| f.trust == Trust::Low)
-            .map(|f| f.info.size)
-            .sum();
-        let files_total: u64 = self.rows.iter().map(|r| r.stats.files).sum();
-        let cats_total = self.rows.iter().filter(|r| r.stats.bytes > 0).count();
-        if self.skipped_note {
-            self.admin_banner(ui);
-            ui.add_space(theme::GAP);
-        }
-
-        // Hero.
-        let anim_total = {
-            let k = theme::since(ui.ctx(), self.phase_t0, 0.3);
-            (total as f32 * k) as u64
-        };
-        widgets::card(ui, &p, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(text(l.tr("Можно освободить", "Can be freed"), 12.0, p.t3));
-                    ui.label(
-                        mono(
-                            fmt_size(l == crate::config::Lang::Ru, anim_total),
-                            34.0,
-                            p.t1,
-                        )
-                        .family(theme::semi()),
-                    );
-                    ui.label(text(
-                        format!(
-                            "{} {} · {} {}",
-                            cats_total,
-                            l.tr("категорий", "categories"),
-                            group_digits(files_total),
-                            l.tr("файлов", "files"),
-                        ),
-                        12.0,
-                        p.t3,
-                    ));
-                });
-                let tile_w = 124.0;
-                ui.add_space((ui.available_width() - 3.0 * (tile_w + 12.0)).max(8.0));
-                for (t, v, sub) in [
-                    (Trust::High, by(Trust::High), false),
-                    (Trust::Medium, by(Trust::Medium), false),
-                    (Trust::Low, low_hidden, true),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        vec2(tile_w, 48.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.horizontal(|ui| {
-                                let (r, _) =
-                                    ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                                widgets::trust_glyph(ui.painter(), &p, r.center(), 12.0, t);
-                                let name = if sub {
-                                    l.tr("Низкий, скрыт", "Low, hidden")
-                                } else {
-                                    widgets::trust_name(l, t)
-                                };
-                                ui.label(text(name, 12.0, p.t2));
-                            });
-                            ui.label(
-                                mono(fmt_size(l == crate::config::Lang::Ru, v), 15.0, p.t1)
-                                    .family(theme::semi()),
-                            );
-                        },
-                    );
-                }
-            });
-        });
-        ui.add_space(theme::GAP);
-
-        // Filter chips + search + sort.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let chips = [
-                (None, l.tr("Все", "All"), total),
-                (
-                    Some(Trust::High),
-                    widgets::trust_name(l, Trust::High),
-                    by(Trust::High),
-                ),
-                (
-                    Some(Trust::Medium),
-                    widgets::trust_name(l, Trust::Medium),
-                    by(Trust::Medium),
-                ),
-                (
-                    Some(Trust::Low),
-                    widgets::trust_name(l, Trust::Low),
-                    low_hidden,
-                ),
-            ];
-            for (f, name, v) in chips {
-                let on = self.filter == f;
-                let label = format!("{name}  {}", fmt_size(l == crate::config::Lang::Ru, v));
-                let g = ui.painter().layout_no_wrap(
-                    label.clone(),
-                    FontId::new(12.0, theme::semi()),
-                    p.t1,
-                );
-                let (rect, r) =
-                    ui.allocate_exact_size(vec2(g.size().x + 24.0, 28.0), Sense::click());
-                let a = anim(ui.ctx(), r.id, on, 0.12);
-                ui.painter().rect(
-                    rect,
-                    CornerRadius::same(14),
-                    alpha(p.acc, 0.16 * a),
-                    Stroke::new(1.0, mix(p.line2, p.acc, a)),
-                    StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::new(12.0, theme::semi()),
-                    mix(p.t2, p.t1, a),
-                );
-                widgets::focus_ring(ui, &p, &r, rect, 14);
-                widgets::pointer(&r);
-                if r.clicked() {
-                    self.filter = f;
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let cur = self.sort;
-                egui::ComboBox::from_id_salt("sort")
-                    .width(130.0)
-                    .selected_text(match cur {
-                        Sort::SizeDesc => l.tr("Размер ↓", "Size ↓"),
-                        Sort::SizeAsc => l.tr("Размер ↑", "Size ↑"),
-                        Sort::Name => l.tr("Название", "Name"),
-                        Sort::Trust => l.tr("Доверие", "Trust"),
-                    })
-                    .show_ui(ui, |ui| {
-                        for (s, n) in [
-                            (Sort::SizeDesc, l.tr("Размер ↓", "Size ↓")),
-                            (Sort::SizeAsc, l.tr("Размер ↑", "Size ↑")),
-                            (Sort::Name, l.tr("Название", "Name")),
-                            (Sort::Trust, l.tr("Доверие", "Trust")),
-                        ] {
-                            if ui.selectable_label(cur == s, n).clicked() {
-                                self.sort = s;
-                            }
-                        }
-                    });
-                let mut q = std::mem::take(&mut self.search);
-                widgets::field(
-                    ui,
-                    &p,
-                    &mut q,
-                    l.tr("Поиск по списку", "Search the list"),
-                    200.0,
-                );
-                self.search = q;
-            });
-        });
-        if self.sort != Sort::SizeDesc
-            || ui
-                .ctx()
-                .data(|d| d.get_temp::<Sort>(egui::Id::unique("sorted")))
-                != Some(self.sort)
-        {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::unique("sorted"), self.sort));
-            self.sort_rows();
-        }
-        ui.add_space(theme::GAP);
-
-        // Bottom bar needs 56 px; the list takes the rest.
-        let list_h = (ui.available_height() - 64.0).max(120.0);
-        egui::ScrollArea::vertical()
-            .id_salt("results")
-            .max_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.list_ui(ui, now, total);
-            });
-        ui.add_space(8.0);
-        self.bottom_bar(ui, now);
-    }
-
-    fn list_ui(&mut self, ui: &mut Ui, now: f64, total: u64) {
-        let (p, l) = (self.p, self.l());
-        let needle = self.search.trim().to_lowercase();
-        let mut shown = 0usize;
-        let mut shown_idx = 0usize;
-        for g in GROUPS {
-            let idxs: Vec<usize> = (0..self.rows.len())
-                .filter(|&i| {
-                    let r = &self.rows[i];
-                    r.cat.group == g
-                        && r.stats.bytes > 0
-                        && self.filter.is_none_or(|f| r.cat.trust == f)
-                        && (needle.is_empty()
-                            || self.cat_title(&r.cat).to_lowercase().contains(&needle))
-                })
-                .collect();
-            if idxs.is_empty() {
-                continue;
-            }
-            let sum: u64 = idxs.iter().map(|&i| self.rows[i].stats.bytes).sum();
-            // Group header, 34 px.
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), theme::GROUP_H), Sense::hover());
-            let pt = ui.painter();
-            pt.text(
-                rect.left_center() + vec2(4.0, 0.0),
-                Align2::LEFT_CENTER,
-                group_name(l, g),
-                FontId::new(12.5, theme::semi()),
-                p.t2,
-            );
-            pt.text(
-                rect.left_center() + vec2(110.0, 0.0),
-                Align2::LEFT_CENTER,
-                format!("{} {}", idxs.len(), l.tr("катег.", "cat.")),
-                FontId::new(11.5, egui::FontFamily::Proportional),
-                p.t3,
-            );
-            pt.text(
-                rect.right_center() - vec2(8.0, 0.0),
-                Align2::RIGHT_CENTER,
-                fmt_size(l == crate::config::Lang::Ru, sum),
-                FontId::monospace(12.0),
-                p.t2,
-            );
-            for i in idxs {
-                // Rows appear top to bottom: fade 0→1 and slide 6→0 px, 20 ms apart (first 10).
-                let delay = shown_idx.min(10) as f64 * 0.02;
-                let k =
-                    theme::ease_out(((now - self.phase_t0 - delay) / 0.22).clamp(0.0, 1.0) as f32);
-                if k < 1.0 {
-                    ui.ctx().request_repaint();
-                }
-                shown_idx += 1;
-                shown += 1;
-                ui.set_opacity(k);
-                ui.add_space(6.0 * (1.0 - k));
-                self.row_ui(ui, i, total, now);
-            }
-            ui.set_opacity(1.0);
-        }
-        if shown == 0 {
-            let (t, s) = if self.rows.iter().all(|r| r.stats.bytes == 0) {
-                (
-                    l.tr("Чисто — удалять нечего", "All clean — nothing to delete"),
-                    l.tr(
-                        "Ничего лишнего не найдено.",
-                        "Nothing unnecessary was found.",
-                    ),
-                )
-            } else {
-                (
-                    l.tr("Ничего не найдено", "Nothing matches"),
-                    l.tr("Измените фильтр или поиск.", "Change the filter or search."),
-                )
-            };
-            self.empty_state(ui, t, s);
-        }
-    }
-
-    fn row_ui(&mut self, ui: &mut Ui, i: usize, total: u64, now: f64) {
-        let (p, l) = (self.p, self.l());
-        let (title, desc, icon, trust, bytes, review, open, loading) = {
-            let r = &self.rows[i];
-            (
-                self.cat_title(&r.cat),
-                self.row_desc(&r.cat),
-                cat_icon(&r.cat),
-                r.cat.trust,
-                r.stats.bytes,
-                r.cat.special == Special::ReviewOnly,
-                r.open,
-                r.loading,
-            )
-        };
-        let state = {
-            let r = &self.rows[i];
-            if trust == Trust::Low {
-                Check::Locked
-            } else if review {
-                match &r.files {
-                    Some(f) if !f.is_empty() && f.iter().all(|x| x.on || x.trust == Trust::Low) => {
-                        Check::On
-                    }
-                    Some(f) if f.iter().any(|x| x.on) => Check::Mixed,
-                    _ => Check::Off,
-                }
-            } else if r.on {
-                Check::On
-            } else {
-                Check::Off
-            }
-        };
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW_H), Sense::click());
-        let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
-        let pt = ui.painter();
-        pt.rect(
-            rect,
-            CornerRadius::same(theme::R_BTN),
-            mix(p.bg1, p.bg2, 0.5 + 0.5 * h),
-            Stroke::new(1.0, if open { p.line2 } else { p.line }),
-            StrokeKind::Inside,
-        );
-        icons::draw(
-            pt,
-            icon,
-            pos2(rect.left() + 56.0, rect.center().y),
-            20.0,
-            p.t2,
-        );
-        let share = bytes as f32 / total.max(1) as f32;
-        let right = rect.right() - 12.0;
-        // chevron
-        let rot = anim(ui.ctx(), resp.id.with("o"), open, 0.20);
-        let cc = pos2(right - 6.0, rect.center().y);
-        {
-            let a = rot * std::f32::consts::FRAC_PI_2;
-            let (s, c) = a.sin_cos();
-            let pts: Vec<_> = [vec2(-3.0, -5.0), vec2(3.0, 0.0), vec2(-3.0, 5.0)]
-                .iter()
-                .map(|v| cc + vec2(v.x * c - v.y * s, v.x * s + v.y * c))
-                .collect();
-            pt.add(egui::Shape::line(pts, Stroke::new(1.5, p.t3)));
-        }
-        // badge (right-aligned, measured)
-        let badge_w = 78.0;
-        let size_x = right - 24.0 - badge_w - 8.0;
-        pt.text(
-            pos2(size_x, rect.center().y),
-            Align2::RIGHT_CENTER,
-            fmt_size(l == crate::config::Lang::Ru, bytes),
-            FontId::monospace(12.5),
-            p.t1,
-        );
-        // share bar
-        let bar = Rect::from_min_size(pos2(size_x - 150.0, rect.center().y - 2.0), vec2(56.0, 4.0));
-        pt.rect_filled(bar, CornerRadius::same(2), p.bg3);
-        pt.rect_filled(
-            Rect::from_min_size(bar.min, vec2((bar.width() * share).max(2.0), 4.0)),
-            CornerRadius::same(2),
-            alpha(p.trust_color(trust), 0.8),
-        );
-        // name + description
-        let text_w = (bar.left() - rect.left() - 56.0 - 16.0 - 20.0).max(60.0);
-        let clip = pt.with_clip_rect(Rect::from_min_size(
-            pos2(rect.left() + 76.0, rect.top()),
-            vec2(text_w, rect.height()),
-        ));
-        clip.text(
-            pos2(rect.left() + 76.0, rect.center().y - 8.0),
-            Align2::LEFT_CENTER,
-            &title,
-            FontId::new(13.0, theme::semi()),
-            p.t1,
-        );
-        clip.text(
-            pos2(rect.left() + 76.0, rect.center().y + 9.0),
-            Align2::LEFT_CENTER,
-            &desc,
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            p.t3,
-        );
-        // badge widget
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                pos2(right - 24.0 - badge_w, rect.center().y - 10.0),
-                vec2(badge_w, 20.0),
-            )),
-            |ui| {
-                widgets::badge(ui, &p, l, trust);
-            },
-        );
-        // checkbox on top
-        let mut toggled = false;
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                pos2(rect.left() + 8.0, rect.center().y - 16.0),
-                vec2(32.0, 32.0),
-            )),
-            |ui| {
-                toggled = widgets::checkbox(ui, &p, state, false);
-            },
-        );
-        widgets::focus_ring(ui, &p, &resp, rect, theme::R_BTN);
-        widgets::pointer(&resp);
-        let clicked = resp.clicked() && !toggled;
-        if toggled {
-            if review {
-                self.load_files(i);
-                let want = state != Check::On;
-                if let Some(fs) = self.rows[i].files.as_mut() {
-                    for f in fs.iter_mut().filter(|f| f.trust != Trust::Low) {
-                        f.on = want;
-                    }
-                }
-                self.rows[i].open = true;
-            } else {
-                self.rows[i].on = !self.rows[i].on;
-                self.cfg
-                    .categories
-                    .insert(self.rows[i].cat.id.clone(), self.rows[i].on);
-            }
-        }
-        if clicked {
-            let r = &mut self.rows[i];
-            r.open = !r.open;
-            if r.open {
-                self.load_details(i);
-            }
-        }
-        // Expanded content.
-        let k = anim(ui.ctx(), resp.id.with("exp"), open, 0.20);
-        if k > 0.01 {
-            ui.set_opacity(k);
-            self.details_ui(ui, i, now);
-            ui.set_opacity(1.0);
-        }
-        if loading {
-            ui.ctx().request_repaint();
-        }
-        ui.add_space(4.0);
-    }
-
-    fn row_desc(&self, c: &Category) -> String {
-        let l = self.l();
-        if c.id.starts_with("rule:") {
-            return c
-                .targets
-                .first()
-                .map(|t| t.root.display().to_string())
-                .unwrap_or_default();
-        }
-        let d = i18n::cat_desc(l, &c.id);
-        if d.is_empty() {
-            c.targets
-                .first()
-                .map(|t| t.root.display().to_string())
-                .unwrap_or_default()
-        } else {
-            d.to_owned()
-        }
-    }
-
-    fn load_details(&mut self, i: usize) {
-        if self.rows[i].cat.special == Special::ReviewOnly {
-            self.load_files(i);
-            return;
-        }
-        if self.rows[i].places.is_some() || self.rows[i].loading {
-            return;
-        }
-        self.rows[i].loading = true;
-        let cat = self.rows[i].cat.clone();
-        let tx = self.msg_tx.clone();
-        let opts = Options::from_hours(self.cfg.min_age_hours);
-        let sh = Arc::new(scanner::Shared::default());
-        std::thread::spawn(move || {
-            let v: Vec<(PathBuf, Stats)> = cat
-                .targets
-                .iter()
-                .map(|t| (t.root.clone(), scanner::scan_target(t, &opts, &sh)))
-                .filter(|(_, s)| s.bytes > 0)
-                .collect();
-            let _ = tx.send(Msg::Places(cat.id, v));
-        });
-    }
-
-    fn load_files(&mut self, i: usize) {
-        if self.rows[i].files.is_some() || self.rows[i].loading {
-            return;
-        }
-        self.rows[i].loading = true;
-        let cat = self.rows[i].cat.clone();
-        let tx = self.msg_tx.clone();
-        let opts = Options::from_hours(self.cfg.min_age_hours);
-        let learned = self.learned.clone();
-        let db = self.cfg.intel_enabled.then(|| self.db.clone());
-        std::thread::spawn(move || {
-            let sh = scanner::Shared::default();
-            let list = scanner::list_files(&cat, &opts, &sh, 60);
-            let v = list
-                .into_iter()
-                .map(|f| {
-                    let verdict = intel::classify(&f.path, f.size, Some(&learned), db.as_deref());
-                    FileRow {
-                        trust: verdict.trust,
-                        info: f,
-                        on: false,
-                    }
-                })
-                .collect();
-            let _ = tx.send(Msg::Files(cat.id, v));
-        });
-    }
-
-    fn details_ui(&mut self, ui: &mut Ui, i: usize, _now: f64) {
-        let (p, l) = (self.p, self.l());
-        let review = self.rows[i].cat.special == Special::ReviewOnly;
-        ui.indent(("det", i), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if review {
-                let id = self.rows[i].cat.id.clone();
-                let Some(files) = self.rows[i].files.as_mut() else {
-                    ui.label(text(l.tr("Загрузка…", "Loading…"), 12.0, p.t3));
-                    return;
-                };
-                let hidden = files.iter().filter(|f| f.trust == Trust::Low).count();
-                let mut open_card: Option<FileInfo> = None;
-                for f in files.iter_mut().filter(|f| f.trust != Trust::Low) {
-                    let (rect, r) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), theme::FILE_ROW_H),
-                        Sense::click(),
-                    );
-                    let h = anim(ui.ctx(), r.id, r.hovered(), 0.10);
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, h));
-                    let cb = Rect::from_min_size(rect.min, vec2(32.0, 32.0));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(cb), |ui| {
-                        if widgets::checkbox(
-                            ui,
-                            &p,
-                            if f.on { Check::On } else { Check::Off },
-                            false,
-                        ) {
-                            f.on = !f.on;
-                        }
-                    });
-                    let clip = ui.painter().with_clip_rect(Rect::from_min_max(
-                        rect.min + vec2(36.0, 0.0),
-                        rect.max - vec2(180.0, 0.0),
-                    ));
-                    clip.text(
-                        rect.left_center() + vec2(36.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        short_path(&f.info.path),
-                        FontId::monospace(12.0),
-                        p.t2,
-                    );
-                    ui.painter().text(
-                        rect.right_center() - vec2(110.0, 0.0),
-                        Align2::RIGHT_CENTER,
-                        fmt_size(l == crate::config::Lang::Ru, f.info.size),
-                        FontId::monospace(12.0),
-                        p.t1,
-                    );
-                    ui.scope_builder(
-                        egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                            pos2(rect.right() - 98.0, rect.center().y - 10.0),
-                            vec2(90.0, 20.0),
-                        )),
-                        |ui| {
-                            widgets::badge(ui, &p, l, f.trust);
-                        },
-                    );
-                    widgets::pointer(&r);
-                    if r.clicked() {
-                        open_card = Some(f.info.clone());
-                    }
-                }
-                if hidden > 0 {
-                    ui.label(text(
-                        format!(
-                            "{hidden} {}",
-                            l.tr(
-                                "файлов низкого уровня скрыто — они защищены",
-                                "low-level files hidden — they are protected"
-                            )
-                        ),
-                        12.0,
-                        p.t3,
-                    ));
-                }
-                if let Some(file) = open_card {
-                    self.suspect = Some(Suspect { row: id, file });
-                }
-            } else {
-                match &self.rows[i].places {
-                    None => {
-                        ui.label(text(l.tr("Загрузка…", "Loading…"), 12.0, p.t3));
-                    }
-                    Some(v) => {
-                        for (root, s) in v {
-                            let (rect, _) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), theme::FILE_ROW_H),
-                                Sense::hover(),
-                            );
-                            let clip = ui.painter().with_clip_rect(Rect::from_min_max(
-                                rect.min,
-                                rect.max - vec2(110.0, 0.0),
-                            ));
-                            clip.text(
-                                rect.left_center() + vec2(8.0, 0.0),
-                                Align2::LEFT_CENTER,
-                                short_path(root),
-                                FontId::monospace(12.0),
-                                p.t2,
-                            );
-                            ui.painter().text(
-                                rect.right_center() - vec2(8.0, 0.0),
-                                Align2::RIGHT_CENTER,
-                                fmt_size(l == crate::config::Lang::Ru, s.bytes),
-                                FontId::monospace(12.0),
-                                p.t1,
-                            );
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    fn bottom_bar(&mut self, ui: &mut Ui, now: f64) {
-        let (p, l) = (self.p, self.l());
-        let (bytes, files, cats) = self.selected_bytes();
-        let policy = self.cfg.quarantine;
-        let mut go = false;
-        egui::Frame::new()
-            .fill(p.bg2)
-            .stroke(Stroke::new(1.0, p.line))
-            .corner_radius(CornerRadius::same(theme::R_CARD))
-            .inner_margin(egui::Margin::symmetric(16, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(semi(
-                            format!(
-                                "{} {}",
-                                l.tr("Выбрано", "Selected"),
-                                fmt_size(l == crate::config::Lang::Ru, bytes)
-                            ),
-                            13.0,
-                            p.t1,
-                        ));
-                        let medium_on =
-                            self.rows
-                                .iter()
-                                .any(|r| r.cat.trust == Trust::Medium && r.on)
-                                || self.rows.iter().any(|r| {
-                                    r.files.as_ref().is_some_and(|f| f.iter().any(|x| x.on))
-                                });
-                        ui.label(text(
-                            format!(
-                                "{} {} · {} {} · {}",
-                                group_digits(files),
-                                l.tr("файлов", "files"),
-                                cats,
-                                l.tr("категорий", "categories"),
-                                if medium_on {
-                                    l.tr("включён Средний уровень", "Medium level included")
-                                } else {
-                                    l.tr("Средний уровень не выбран", "Medium level not selected")
-                                }
-                            ),
-                            12.0,
-                            p.t3,
-                        ));
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = format!(
-                            "{} {}",
-                            l.tr("Очистить", "Clean"),
-                            fmt_size(l == crate::config::Lang::Ru, bytes)
-                        );
-                        if button(
-                            ui,
-                            &p,
-                            &label,
-                            Kind::Primary,
-                            Btn {
-                                big: true,
-                                icon: Some(Icon::Trash),
-                                disabled: bytes == 0,
-                                ..Btn::default()
-                            },
-                        )
-                        .clicked()
-                        {
-                            go = true;
-                        }
-                        let mode = match policy {
-                            crate::config::QuarantinePolicy::Off => {
-                                l.tr("Сразу навсегда", "Delete permanently")
-                            }
-                            _ => {
-                                let s = format!(
-                                    "{} {} {}",
-                                    l.tr("В карантин на", "To quarantine for"),
-                                    self.cfg.quarantine_days,
-                                    l.tr("дн.", "d")
-                                );
-                                ui.label(text(s, 12.0, p.t2));
-                                ""
-                            }
-                        };
-                        if !mode.is_empty() {
-                            ui.label(text(mode, 12.0, p.lo));
-                        }
-                    });
-                });
-            });
-        if go {
-            self.start_clean(now);
-        }
-    }
-
     // --- 5 · cleaning ---------------------------------------------------------------------
 
-    fn start_clean(&mut self, now: f64) {
+    pub fn start_clean(&mut self, now: f64) {
         let cats: Vec<Category> = self
             .rows
             .iter()
@@ -1587,7 +616,15 @@ impl App {
             .filter(|f| f.on && f.trust != Trust::Low)
             .map(|f| f.info.clone())
             .collect();
-        self.planned = self.selected_bytes().0;
+        self.planned = select::totals(&self.rows).sel_bytes;
+        self.drives = crate::sys::fixed_drives();
+        self.free_before = self.drives.get(self.sel_drive).map_or(0, |d| d.free);
+        self.clean_done_at = None;
+        self.run_before = Quarantine::default_location()
+            .list()
+            .into_iter()
+            .map(|b| b.id)
+            .collect();
         self.cleaned = CleanStats::default();
         self.sh = Arc::new(scanner::Shared::default());
         self.phase = Phase::Cleaning;
@@ -1635,8 +672,12 @@ impl App {
         self.cfg.record("manual", started, &c);
         self.drives = crate::sys::fixed_drives();
         self.quarantine_cache = None;
-        self.phase = Phase::Done;
-        self.phase_t0 = now;
+        if let Some(d) = self.drives.get(self.sel_drive) {
+            self.cache.remove(&d.root.display().to_string());
+        }
+        // Even a quick cleaning stays on screen for a moment so the user sees it work.
+        let hold = if theme::reduce_motion() { 1.0 } else { 3.0 };
+        self.clean_done_at = Some(now.max(self.phase_t0 + hold));
     }
 
     fn cleaning_ui(&mut self, ui: &mut Ui, now: f64) {
@@ -1781,43 +822,53 @@ impl App {
             |_| {},
         );
         let c = self.cleaned;
-        let k = theme::since(ui.ctx(), self.phase_t0, 0.3);
+        let ru = l == Lang::Ru;
+        let k = theme::since(ui.ctx(), self.phase_t0, theme::T_COUNT);
+        let tick = theme::since(ui.ctx(), self.phase_t0 + 0.2, 0.4);
         let partial = c.failed > 0;
+        let (free_after, total) = self
+            .drives
+            .get(self.sel_drive)
+            .map_or((0, 0), |d| (d.free, d.total));
+        let free_before = self.free_before.min(free_after);
+        let gained = free_after.saturating_sub(self.free_before);
+        // Files that went to quarantine still occupy the drive: say so instead of "freed".
+        let really_freed = c.quarantined == 0 || gained >= c.freed / 10 * 9;
+        let drive = self.drive_label();
         widgets::card(ui, &p, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                ui.painter().circle_stroke(
-                    r.center(),
-                    20.0,
-                    Stroke::new(2.0, if partial { p.me } else { p.hi }),
-                );
-                // The tick is drawn progressively with the counter.
+                let col = if partial { p.me } else { p.hi };
+                ui.painter()
+                    .circle_stroke(r.center(), 20.0, Stroke::new(2.0, alpha(col, tick)));
                 let (a, m, e) = (
                     r.center() + vec2(-8.0, 1.0),
                     r.center() + vec2(-2.5, 7.0),
                     r.center() + vec2(9.0, -6.0),
                 );
-                let first = (k * 2.0).min(1.0);
-                let second = (k * 2.0 - 1.0).max(0.0);
+                let first = (tick * 2.0).min(1.0);
+                let second = (tick * 2.0 - 1.0).max(0.0);
                 let mut pts = vec![a, a + (m - a) * first];
                 if second > 0.0 {
                     pts.push(m + (e - m) * second);
                 }
-                ui.painter().add(egui::Shape::line(
-                    pts,
-                    Stroke::new(2.5, if partial { p.me } else { p.hi }),
-                ));
+                ui.painter()
+                    .add(egui::Shape::line(pts, Stroke::new(2.5, col)));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(text(l.tr("Освобождено", "Freed"), 12.0, p.t3));
+                    ui.label(text(
+                        if really_freed {
+                            l.tr("Освобождено", "Freed")
+                        } else {
+                            l.tr("Перемещено в Корзину", "Moved to the Recycle Bin")
+                        },
+                        12.0,
+                        p.t3,
+                    ));
                     ui.label(
-                        mono(
-                            fmt_size(l == crate::config::Lang::Ru, (c.freed as f32 * k) as u64),
-                            34.0,
-                            p.t1,
-                        )
-                        .family(theme::semi()),
+                        mono(fmt_size(ru, (c.freed as f32 * k) as u64), 34.0, p.t1)
+                            .family(theme::semi()),
                     );
                     ui.label(text(
                         format!(
@@ -1831,39 +882,83 @@ impl App {
                         p.t3,
                     ));
                 });
-                if let Some(d) = self.drives.get(self.sel_drive) {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.vertical(|ui| {
-                            ui.label(text(
-                                format!("{} {}", l.tr("Диск", "Drive"), self.drive_label()),
-                                12.0,
-                                p.t3,
-                            ));
-                            ui.label(mono(
-                                format!(
-                                    "{} → {}",
-                                    fmt_size(
-                                        l == crate::config::Lang::Ru,
-                                        d.free.saturating_sub(c.freed)
-                                    ),
-                                    fmt_size(l == crate::config::Lang::Ru, d.free)
-                                ),
-                                14.0,
-                                p.t1,
-                            ));
-                            ui.label(text(
-                                format!(
-                                    "{} {}",
-                                    l.tr("Занято", "Used"),
-                                    fmt_size(l == crate::config::Lang::Ru, d.used())
-                                ),
-                                12.0,
-                                p.t3,
-                            ));
-                        });
+            });
+            if total > 0 {
+                ui.add_space(12.0);
+                widgets::separator(ui, &p);
+                ui.add_space(10.0);
+                ui.label(semi(
+                    format!(
+                        "{} {drive}: {} → {}  ({}{})",
+                        l.tr("Свободно на", "Free on"),
+                        fmt_size(ru, free_before),
+                        fmt_size(ru, free_after),
+                        if gained > 0 { "+" } else { "" },
+                        fmt_size(ru, gained)
+                    ),
+                    14.0,
+                    p.t1,
+                ));
+                ui.add_space(6.0);
+                // Before / after: the green (free) part grows, the grey (used) part shrinks.
+                for (label, free, after) in [
+                    (l.tr("До", "Before"), free_before, false),
+                    (l.tr("После", "After"), free_after, true),
+                ] {
+                    ui.horizontal(|ui| {
+                        let (lr, _) = ui.allocate_exact_size(vec2(52.0, 16.0), Sense::hover());
+                        ui.painter().text(
+                            lr.left_center(),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(12.0),
+                            p.t3,
+                        );
+                        let w = (ui.available_width() - 150.0).max(80.0);
+                        let (bar, _) = ui.allocate_exact_size(vec2(w, 10.0), Sense::hover());
+                        let mut used = 1.0 - free as f32 / total as f32;
+                        if after {
+                            // Slides from the old split to the new one with the counter.
+                            let from = 1.0 - free_before as f32 / total as f32;
+                            used = from + (used - from) * k;
+                        }
+                        let pt = ui.painter();
+                        pt.rect_filled(bar, CornerRadius::same(5), alpha(p.hi, 0.85));
+                        pt.rect_filled(
+                            Rect::from_min_size(bar.min, vec2(bar.width() * used, 10.0)),
+                            CornerRadius::same(5),
+                            p.line2,
+                        );
+                        ui.label(mono(
+                            format!("{} {}", l.tr("своб.", "free"), fmt_size(ru, free)),
+                            11.5,
+                            p.t2,
+                        ));
                     });
                 }
-            });
+                ui.horizontal(|ui| {
+                    ui.add_space(52.0);
+                    let (d1, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().rect_filled(d1, CornerRadius::same(3), p.line2);
+                    ui.label(text(l.tr("занято", "used"), 11.5, p.t3));
+                    ui.add_space(10.0);
+                    let (d2, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(d2, CornerRadius::same(3), alpha(p.hi, 0.85));
+                    ui.label(text(l.tr("свободно", "free"), 11.5, p.t3));
+                });
+                if !really_freed {
+                    ui.add_space(4.0);
+                    ui.label(text(
+                        l.tr(
+                            "Файлы лежат в Корзине и занимают место, пока вы её не очистите. Чтобы освободить место сразу — очистите Корзину.",
+                            "The files sit in the Recycle Bin and still use space until you empty it. To free space now, empty the Recycle Bin.",
+                        ),
+                        12.0,
+                        p.t2,
+                    ));
+                }
+            }
         });
         ui.add_space(theme::GAP);
         if c.failed > 0 {
@@ -1958,13 +1053,14 @@ impl App {
         });
     }
 
+    /// Restores only the batches this cleaning created (not older ones).
     fn restore_latest(&mut self) {
-        let want = Config::now_unix().saturating_sub(self.clean_secs as u64 + 600);
+        let before = self.run_before.clone();
         let tx = self.msg_tx.clone();
         std::thread::spawn(move || {
             let q = Quarantine::default_location();
             let (mut ok, mut skipped) = (0, 0);
-            for b in q.list().into_iter().filter(|b| b.created_unix >= want) {
+            for b in q.list().into_iter().filter(|b| !before.contains(&b.id)) {
                 let r = q.restore(&b.id);
                 ok += r.restored;
                 skipped += r.skipped;
@@ -2274,4 +1370,136 @@ pub fn short_path(p: &std::path::Path) -> String {
         return s;
     }
     format!("…\\{}", parts[parts.len() - 4..].join("\\"))
+}
+
+/// What the drive switcher needs to know about a drive.
+pub struct DriveItem {
+    pub name: String,
+    pub free: u64,
+    pub total: u64,
+}
+
+impl App {
+    pub fn drive_items(&self) -> Vec<DriveItem> {
+        self.drives
+            .iter()
+            .map(|d| DriveItem {
+                name: self.drive_name(d),
+                free: d.free,
+                total: d.total,
+            })
+            .collect()
+    }
+}
+
+/// Drive chip with a menu (scrolls when there are many drives). Sets `picked` on choice.
+pub fn drive_switcher(
+    ui: &mut Ui,
+    p: &Pal,
+    l: Lang,
+    items: &[DriveItem],
+    sel: usize,
+    picked: &mut Option<usize>,
+) {
+    let ru = l == Lang::Ru;
+    let Some(cur) = items.get(sel) else { return };
+    let label = format!(
+        "{}  {} {}",
+        cur.name,
+        l.tr("своб.", "free"),
+        fmt_size(ru, cur.free)
+    );
+    let f = FontId::new(12.5, theme::semi());
+    let g = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.t1);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, 32.0), Sense::click());
+    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::T_HOVER);
+    let pt = ui.painter();
+    pt.rect(
+        rect,
+        CornerRadius::same(theme::R_BTN),
+        mix(p.bg2, p.bg3, h),
+        Stroke::new(1.0, p.line2),
+        StrokeKind::Inside,
+    );
+    icons::draw(
+        pt,
+        Icon::Disk,
+        pos2(rect.left() + 18.0, rect.center().y),
+        16.0,
+        p.t2,
+    );
+    pt.text(
+        pos2(rect.left() + 34.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        f,
+        p.t1,
+    );
+    icons::draw(
+        pt,
+        Icon::ChevronDown,
+        pos2(rect.right() - 16.0, rect.center().y),
+        14.0,
+        p.t3,
+    );
+    widgets::focus_ring(ui, p, &resp, rect, theme::R_BTN);
+    widgets::pointer(&resp);
+    egui::Popup::menu(&resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            ui.set_min_width(280.0);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for (i, d) in items.iter().enumerate() {
+                        let (r, rr) = ui.allocate_exact_size(
+                            vec2(ui.available_width().max(280.0), 44.0),
+                            Sense::click(),
+                        );
+                        let hh = anim(ui.ctx(), rr.id.with("h"), rr.hovered(), theme::T_HOVER);
+                        let pt = ui.painter();
+                        pt.rect_filled(r, CornerRadius::same(6), alpha(p.bg3, hh));
+                        icons::draw(
+                            pt,
+                            Icon::Disk,
+                            pos2(r.left() + 18.0, r.center().y),
+                            18.0,
+                            if i == sel { p.acc } else { p.t2 },
+                        );
+                        pt.text(
+                            pos2(r.left() + 38.0, r.top() + 15.0),
+                            Align2::LEFT_CENTER,
+                            &d.name,
+                            FontId::new(13.0, theme::semi()),
+                            p.t1,
+                        );
+                        pt.text(
+                            pos2(r.left() + 38.0, r.top() + 31.0),
+                            Align2::LEFT_CENTER,
+                            format!(
+                                "{} {} {} {}",
+                                l.tr("Свободно", "Free"),
+                                fmt_size(ru, d.free),
+                                l.tr("из", "of"),
+                                fmt_size(ru, d.total)
+                            ),
+                            FontId::monospace(11.5),
+                            p.t3,
+                        );
+                        if i == sel {
+                            icons::draw(
+                                pt,
+                                Icon::Check,
+                                pos2(r.right() - 16.0, r.center().y),
+                                16.0,
+                                p.acc,
+                            );
+                        }
+                        widgets::pointer(&rr);
+                        if rr.clicked() {
+                            *picked = Some(i);
+                        }
+                    }
+                });
+        });
 }

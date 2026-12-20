@@ -274,6 +274,10 @@ pub struct Config {
     /// Look for a newer release on GitHub when the app starts.
     pub update_check: bool,
     pub last_update_check_unix: u64,
+    /// The first-run guided tour over the real UI has been seen (or skipped).
+    pub tour_done: bool,
+    /// The "how to read the levels" hint above the first results has been dismissed.
+    pub legend_seen: bool,
 }
 
 impl Default for Schedule {
@@ -323,6 +327,8 @@ impl Default for Config {
             group_sizes: BTreeMap::new(),
             update_check: true,
             last_update_check_unix: 0,
+            tour_done: false,
+            legend_seen: false,
         }
     }
 }

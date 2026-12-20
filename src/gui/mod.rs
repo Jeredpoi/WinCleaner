@@ -6,9 +6,13 @@ mod clean;
 mod icons;
 mod journal;
 mod onboarding;
+mod results;
 mod rules_page;
+mod scanning;
+mod select;
 mod settings;
 pub mod theme;
+mod tour;
 mod widgets;
 
 use crate::config::{Config, Lang, ThemeMode};
@@ -59,6 +63,8 @@ pub struct FileRow {
     pub info: FileInfo,
     pub trust: Trust,
     pub on: bool,
+    /// Why the file got this verdict (shown as a tooltip).
+    pub reason: Option<crate::intel::Reason>,
 }
 
 /// One category in the results list.
@@ -75,6 +81,17 @@ pub struct Row {
     pub loading: bool,
     pub cleaned: Option<CleanStats>,
     pub appeared: f64,
+    /// How many of the biggest files a review-only row lists (grows with "show more").
+    pub file_limit: usize,
+    /// "Select everything" was asked while the files were still loading.
+    pub want_all: bool,
+}
+
+/// Results of a finished scan of one drive, kept so switching drives back is instant.
+pub struct CachedScan {
+    pub rows: Vec<Row>,
+    pub unix: u64,
+    pub secs: f32,
 }
 
 /// Messages from helper threads to the UI.
@@ -99,7 +116,7 @@ pub enum Msg {
     Restored(String, usize, usize),
     Purged,
     /// Categories and databases chosen for a scan (sent before the first result).
-    Started(Vec<Category>, Arc<Db>, usize),
+    Started(Vec<Category>, Arc<Db>, usize, u64),
 }
 
 #[derive(Clone, Default)]
@@ -153,6 +170,24 @@ pub struct App {
     pub toast: Option<(String, f64)>,
     pub upd: Upd,
     pub quarantine_cache: Option<(Instant, Vec<crate::quarantine::BatchInfo>)>,
+    /// Live state of the animated scan screen.
+    pub scan: scanning::ScanVis,
+    /// Finished scans of other drives (key = drive root).
+    pub cache: std::collections::HashMap<String, CachedScan>,
+    /// Unix time of the results on screen.
+    pub results_unix: u64,
+    pub search_open: bool,
+    /// Free space of the drive right before cleaning (for the before/after on the Done screen).
+    pub free_before: u64,
+    /// The cleaning is over; the screen switches to "Done" at this time (minimum pace).
+    pub clean_done_at: Option<f64>,
+    /// First-run guided tour (coach marks over the real UI).
+    pub tour: Option<tour::Tour>,
+    /// Screen rectangles of tour targets, refreshed every frame.
+    pub anchors: std::collections::HashMap<&'static str, egui::Rect>,
+    pub scan_serial: u64,
+    pub run_before: std::collections::HashSet<String>,
+    os_theme: Option<egui::SystemTheme>,
 }
 
 impl App {
@@ -164,7 +199,25 @@ impl App {
         let p = Pal::new(dark, cfg.accent);
         theme::apply(&cc.egui_ctx, &p);
         let onb = (!cfg.onboarded).then(onboarding::Onb::default);
-        let drives = sys::fixed_drives();
+        let tour = (cfg.onboarded && !cfg.tour_done).then(tour::Tour::default);
+        let mut drives = sys::fixed_drives();
+        if cfg!(debug_assertions)
+            && let Some(n) = std::env::var("WINCLEANER_FAKE_DRIVES")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+        {
+            // Development aid: pretend there are more drives (they all scan the first one).
+            let first = drives.first().cloned();
+            if let Some(d) = first {
+                for i in 1..n {
+                    let mut x = d.clone();
+                    x.total = d.total / (i as u64 + 1);
+                    x.free = x.total / (i as u64 + 2);
+                    x.root = std::path::PathBuf::from(format!("/tmp/wc-fake-drive-{i}"));
+                    drives.push(x);
+                }
+            }
+        }
         let sys_drive = std::env::var("SystemDrive")
             .unwrap_or_default()
             .to_uppercase();
@@ -219,6 +272,17 @@ impl App {
             onb,
             toast: None,
             quarantine_cache: None,
+            scan: scanning::ScanVis::default(),
+            cache: std::collections::HashMap::new(),
+            results_unix: 0,
+            search_open: false,
+            free_before: 0,
+            clean_done_at: None,
+            tour,
+            anchors: std::collections::HashMap::new(),
+            scan_serial: 0,
+            run_before: std::collections::HashSet::new(),
+            os_theme: None,
         };
         if auto_check {
             app.check_updates();
@@ -266,6 +330,12 @@ impl App {
         });
     }
 
+    /// Starts the guided tour again (a "Show the tour" button in Settings calls this).
+    pub fn restart_tour(&mut self) {
+        self.tour = Some(tour::Tour::default());
+        self.page = Page::Clean;
+    }
+
     pub fn go(&mut self, page: Page, now: f64) {
         if self.page != page {
             self.page = page;
@@ -300,6 +370,16 @@ impl App {
         if dark != self.p.dark || theme::accent_color(self.cfg.accent, dark) != self.p.acc {
             self.p = Pal::new(dark, self.cfg.accent);
             theme::apply(ctx, &self.p);
+        }
+        let want = match self.cfg.theme {
+            ThemeMode::Dark => egui::SystemTheme::Dark,
+            ThemeMode::Light => egui::SystemTheme::Light,
+            ThemeMode::System => egui::SystemTheme::SystemDefault,
+        };
+        if self.os_theme != Some(want) {
+            // Keeps the native title bar in step with the app's own theme.
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(want));
+            self.os_theme = Some(want);
         }
         if self.cfg != self.saved {
             self.changed_at.get_or_insert_with(Instant::now);
@@ -341,8 +421,17 @@ impl App {
             }
             Msg::Files(id, v) => {
                 if let Some(r) = self.rows.iter_mut().find(|r| r.cat.id == id) {
+                    // Keep the ticks the user already made when the list is extended.
+                    let old = r.files.take().unwrap_or_default();
+                    let mut v = v;
+                    for f in &mut v {
+                        if old.iter().any(|o| o.on && o.info.path == f.info.path) {
+                            f.on = true;
+                        }
+                    }
                     r.files = Some(v);
                     r.loading = false;
+                    select::files_arrived(r);
                 }
             }
             Msg::CleanedFiles(s) => {
@@ -379,7 +468,9 @@ impl App {
                 },
                 Err(e) => self.upd = Upd::Failed(e),
             },
-            Msg::Started(cats, db, skipped) => self.on_started(cats, db, skipped, now),
+            Msg::Started(cats, db, skipped, serial) => {
+                self.on_started(cats, db, skipped, serial, now)
+            }
         }
         ctx.request_repaint();
     }
@@ -489,6 +580,15 @@ impl App {
             }
             widgets::focus_ring(ui, &p, &resp, rect, theme::R_BTN);
             widgets::pointer(&resp);
+            let key = match page {
+                Page::Rules => Some("nav_rules"),
+                Page::Journal => Some("nav_journal"),
+                Page::Clean => Some("nav_clean"),
+                _ => None,
+            };
+            if let Some(k) = key {
+                self.anchors.insert(k, rect);
+            }
             if resp.clicked() {
                 self.go(page, now);
             }
@@ -514,23 +614,32 @@ impl App {
                     self.go(Page::Settings, now);
                 }
             }
-            ui.horizontal(|ui| {
+            {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 icons::draw(
                     ui.painter(),
                     Icon::Cloud,
-                    ui.cursor().min + vec2(9.0, 10.0),
+                    pos2(rect.left() + 10.0, rect.center().y),
                     16.0,
                     if on { p.hi } else { p.t3 },
                 );
-                ui.add_space(26.0);
                 let s = if on {
-                    l.tr("Cloud Intelligence · вкл", "Cloud Intelligence · on")
+                    l.tr("Базы знаний · вкл", "Knowledge bases · on")
                 } else {
-                    l.tr("Cloud Intelligence · выкл", "Cloud Intelligence · off")
+                    l.tr("Базы знаний · выкл", "Knowledge bases · off")
                 };
-                ui.label(text(s, 11.5, p.t3));
-            });
-            if let Some(d) = self.drives.get(self.sel_drive) {
+                ui.painter().text(
+                    pos2(rect.left() + 26.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    s,
+                    egui::FontId::proportional(11.5),
+                    p.t3,
+                );
+            }
+            if self.page != Page::Clean
+                && let Some(d) = self.drives.get(self.sel_drive)
+            {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
                 let pt = ui.painter();
@@ -560,8 +669,8 @@ impl App {
                     egui::Align2::LEFT_CENTER,
                     format!(
                         "{} {}",
+                        l.tr("Свободно", "Free"),
                         crate::util::fmt_size(l == Lang::Ru, d.free),
-                        l.tr("свободно", "free")
                     ),
                     egui::FontId::monospace(11.5),
                     p.t3,
@@ -589,7 +698,7 @@ impl App {
             return;
         };
         let age = (now - t0) as f32;
-        if age > 4.0 {
+        if age > 5.0 {
             self.toast = None;
             return;
         }
@@ -597,7 +706,7 @@ impl App {
         let slide = if theme::reduce_motion() {
             0.0
         } else {
-            24.0 * (1.0 - theme::ease_out(age / 0.2))
+            24.0 * (1.0 - theme::ease_out(age / 0.26))
         };
         let p = self.p;
         egui::Area::new(egui::Id::unique("toast"))
@@ -640,16 +749,17 @@ impl eframe::App for App {
             .show(ui, |ui| self.sidebar(ui, now));
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(p.bg1)
-                    .inner_margin(egui::Margin::same(theme::PAD as i8)),
-            )
+            .frame(egui::Frame::new().fill(p.bg1).inner_margin(egui::Margin {
+                left: theme::PAD as i8,
+                right: theme::PAD as i8,
+                top: 28,
+                bottom: theme::PAD as i8,
+            }))
             .show(ui, |ui| {
-                // Screen change: fade 0→1 and content shifts 8→0 px, 160 ms.
-                let k = theme::since(&ctx, self.page_t0, 0.16);
+                // Screen change: fade 0→1 and content shifts 10→0 px, 240 ms.
+                let k = theme::since(&ctx, self.page_t0, theme::T_PAGE);
                 ui.set_opacity(k);
-                ui.add_space(8.0 * (1.0 - k));
+                ui.add_space(10.0 * (1.0 - k));
                 match self.page {
                     Page::Clean => self.page_clean(ui, now),
                     Page::Rules => self.page_rules(ui, now),
@@ -659,6 +769,7 @@ impl eframe::App for App {
                 }
             });
         self.suspect_ui(&ctx);
+        self.tour_ui(&ctx, now);
         self.toast_ui(&ctx, now);
     }
 }

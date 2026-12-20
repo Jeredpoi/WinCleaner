@@ -62,11 +62,23 @@ pub struct Shared {
     pub bytes: AtomicU64,
     pub files: AtomicU64,
     pub cancel: AtomicBool,
+    /// The folder being read right now (sampled by the UI; updated every few dozen entries).
+    pub current: std::sync::Mutex<String>,
 }
 
 impl Shared {
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Relaxed)
+    }
+    /// The folder the walkers touched last (empty before the first sample).
+    pub fn current_dir(&self) -> String {
+        self.current.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+    fn set_current(&self, p: &Path) {
+        if let Ok(mut c) = self.current.try_lock() {
+            c.clear();
+            c.push_str(&p.display().to_string());
+        }
     }
     pub fn totals(&self) -> Stats {
         Stats {
@@ -297,6 +309,9 @@ fn walk_raw(
         if i % 256 == 0 && sh.cancelled() {
             return;
         }
+        if i % 48 == 0 {
+            sh.set_current(entry.path().parent().unwrap_or(entry.path()));
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -372,16 +387,19 @@ pub fn scan_sweep(junk: &Target, large: &Target, opts: &Options, sh: &Shared) ->
         if !old {
             return;
         }
+        // The live counters tick while the walk runs, not only when it ends.
         if is_junk(p) {
             j.bytes += len;
             j.files += 1;
+            sh.bytes.fetch_add(len, Relaxed);
+            sh.files.fetch_add(1, Relaxed);
         } else if len >= min {
             l.bytes += len;
             l.files += 1;
+            sh.bytes.fetch_add(len, Relaxed);
+            sh.files.fetch_add(1, Relaxed);
         }
     });
-    sh.bytes.fetch_add(j.bytes + l.bytes, Relaxed);
-    sh.files.fetch_add(j.files + l.files, Relaxed);
     (j, l)
 }
 

@@ -47,7 +47,10 @@ impl App {
                         l.tr("Автозапуск", "Autostart"),
                         l.tr("Тихая проверка при входе", "A quiet check at sign-in"),
                     ),
-                    ("Cloud Intelligence", l.tr("Базы знаний", "Knowledge bases")),
+                    (
+                        l.tr("Базы знаний", "Knowledge bases"),
+                        l.tr("Подсказки по файлам", "Hints about files"),
+                    ),
                     (
                         l.tr("Первая очистка", "First cleaning"),
                         l.tr("И короткий тур", "And a short tour"),
@@ -59,7 +62,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
                         let k =
-                            theme::anim(ui.ctx(), egui::Id::unique(("onb_done", i)), done, 0.12);
+                            theme::anim(ui.ctx(), egui::Id::unique(("onb_done", i)), done, 0.24);
                         ui.painter().circle(
                             r.center(),
                             11.0,
@@ -99,17 +102,18 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg1).inner_margin(egui::Margin::same(40)))
             .show(ui, |ui| {
-                let k = theme::since(ui.ctx(), t0, 0.2);
+                let k = theme::since(ui.ctx(), t0, theme::T_STEP);
                 ui.set_opacity(k);
-                ui.add_space(12.0 * (1.0 - k));
+                ui.add_space(24.0 * (1.0 - k));
                 ui.spacing_mut().item_spacing.y = 12.0;
                 match step {
                     0 => {
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let cur = usize::from(self.cfg.lang == Lang::En);
-                                if let Some(i) = widgets::segmented(ui, &p, &["RU", "EN"], cur) {
-                                    self.cfg.lang = if i == 0 { Lang::Ru } else { Lang::En };
+                                // Drawn right-to-left, so the options are listed in reverse: "RU | EN".
+                                let cur = usize::from(self.cfg.lang == Lang::Ru);
+                                if let Some(i) = widgets::segmented(ui, &p, &["EN", "RU"], cur) {
+                                    self.cfg.lang = if i == 1 { Lang::Ru } else { Lang::En };
                                 }
                             });
                         });
@@ -118,7 +122,7 @@ impl App {
                         ui.add_space(8.0);
                         for (ic, t, s) in [
                             (Icon::Search, l.tr("Находит лишнее", "Finds the junk"), l.tr("Кэши браузеров и приложений, временные файлы, остатки обновлений, дампы, корзину.", "Browser and app caches, temp files, update leftovers, dumps, the Recycle Bin.")),
-                            (Icon::Shield, l.tr("Говорит, насколько это безопасно", "Tells you how safe it is"), l.tr("У каждого файла — уровень доверия: Высокий, Средний или Низкий. Опасное скрыто.", "Every file has a trust level: High, Medium or Low. Risky files are hidden.")),
+                            (Icon::Shield, l.tr("Говорит, насколько это безопасно", "Tells you how safe it is"), l.tr("Каждая находка помечена: «Безопасно», «Проверьте» или «Защищено». Опасное скрыто.", "Every finding is labelled Safe, Review or Protected. Risky files are hidden.")),
                             (Icon::Restore, l.tr("Всё можно вернуть", "Everything can be undone"), l.tr("Удалённое хранится в карантине. Журнал помнит каждую очистку.", "Deleted files wait in quarantine. The journal remembers every cleaning.")),
                         ] {
                             ui.horizontal(|ui| {
@@ -131,15 +135,21 @@ impl App {
                                 });
                             });
                         }
+                        super::results::levels_illustration(ui, &p, l, t0);
                         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                            if button(ui, &p, l.tr("Начать настройку", "Start setup"), Kind::Primary, Btn { big: true, ..Btn::default() }).clicked() {
-                                next = Some(1);
-                            }
+                            ui.horizontal(|ui| {
+                                if button(ui, &p, l.tr("Начать настройку", "Start setup"), Kind::Primary, Btn { big: true, ..Btn::default() }).clicked() {
+                                    next = Some(1);
+                                }
+                                if button(ui, &p, l.tr("Пропустить", "Skip"), Kind::Ghost, Btn { big: true, ..Btn::default() }).clicked() {
+                                    finish = Some(false);
+                                }
+                            });
                             ui.label(text(l.tr("Займёт около минуты", "Takes about a minute"), 12.0, p.t3));
                         });
                     }
                     1 => {
-                        ui.label(text(l.tr("Шаг 1 из 3", "Step 1 of 3"), 12.0, p.t3));
+                        ui.label(text(l.tr("Шаг 1 из 4", "Step 1 of 4"), 12.0, p.t3));
                         ui.label(semi(l.tr("Что делать с найденным?", "What to do with what is found?"), 22.0, p.t1));
                         ui.label(text(l.tr("Рекомендуем карантин: любую очистку можно отменить.", "We recommend quarantine: any cleaning can be undone."), 13.0, p.t2));
                         let q = self.cfg.quarantine;
@@ -158,7 +168,7 @@ impl App {
                         nav(ui, &p, l, &mut next, l.tr("Далее", "Next"));
                     }
                     2 => {
-                        ui.label(text(l.tr("Шаг 2 из 3", "Step 2 of 3"), 12.0, p.t3));
+                        ui.label(text(l.tr("Шаг 2 из 4", "Step 2 of 4"), 12.0, p.t3));
                         ui.label(semi(l.tr("Автозапуск и стартовая проверка", "Autostart and startup check"), 22.0, p.t1));
                         ui.label(text(l.tr("Окно не открывается: приложение проверяет систему в фоне и сообщает, сколько можно освободить.", "No window opens: the app checks in the background and tells you how much can be freed."), 13.0, p.t2));
                         widgets::card(ui, &p, |ui| {
@@ -170,24 +180,26 @@ impl App {
                         nav(ui, &p, l, &mut next, l.tr("Далее", "Next"));
                     }
                     3 => {
-                        ui.label(text(l.tr("Шаг 3 из 3", "Step 3 of 3"), 12.0, p.t3));
-                        ui.label(semi(l.tr("Подсказки из баз знаний?", "Hints from knowledge bases?"), 22.0, p.t1));
+                        ui.label(text(l.tr("Шаг 3 из 4", "Step 3 of 4"), 12.0, p.t3));
+                        ui.label(semi(l.tr("Подсказки из списков известных файлов?", "Hints from known-file lists?"), 22.0, p.t1));
                         ui.label(text(
                             l.tr(
-                                "Для больших подозрительных файлов приложение сверяется с базами: своими правилами, списком очистки Microsoft и списками сообщества. Это только подсказка — решение всегда принимает локальная проверка. Данные о ваших файлах никуда не отправляются.",
-                                "For large suspicious files the app consults databases: its own rules, Microsoft's cleanup list and community lists. It is only a hint — the local check always decides. Nothing about your files is sent anywhere.",
+                                "Для больших файлов приложение сверяется со списками известных файлов: своими правилами, списком очистки Microsoft и списками сообщества. Сверка идёт на вашем компьютере; раз в сутки скачивается обновление списков. Это только подсказка — решает локальная проверка. Данные о ваших файлах никуда не отправляются.",
+                                "For big files the app consults known-file lists: its own rules, Microsoft's cleanup list and community lists. Matching happens on your PC; the lists are downloaded once a day. It is only a hint — the local check always decides. Nothing about your files is sent anywhere.",
                             ),
                             13.0,
                             p.t2,
                         ));
+                        let on = theme::anim(ui.ctx(), egui::Id::unique("cloud_on"), self.cfg.intel_enabled, 0.3);
+                        widgets::cloud_anim(ui, &p, l, on);
                         widgets::card(ui, &p, |ui| {
                             ui.set_width(ui.available_width());
-                            widgets::switch_row(ui, &p, l.tr("Включить Cloud Intelligence", "Turn on Cloud Intelligence"), "", &mut self.cfg.intel_enabled);
+                            widgets::switch_row(ui, &p, l.tr("Использовать списки известных файлов", "Use known-file lists"), "", &mut self.cfg.intel_enabled);
                         });
                         nav(ui, &p, l, &mut next, l.tr("Далее", "Next"));
                     }
                     _ => {
-                        ui.label(text(l.tr("Всё готово", "All set"), 12.0, p.hi));
+                        ui.label(text(l.tr("Шаг 4 из 4 · всё готово", "Step 4 of 4 · all set"), 12.0, p.hi));
                         ui.label(semi(l.tr("Сделаем первую очистку?", "Shall we do a first cleaning?"), 22.0, p.t1));
                         ui.label(text(
                             l.tr(
@@ -225,6 +237,8 @@ impl App {
             self.go(Page::Clean, now);
             if scan {
                 self.start_scan(now);
+            } else if !self.cfg.tour_done {
+                self.tour = Some(super::tour::Tour { step: 0, t0: now });
             }
         }
     }
