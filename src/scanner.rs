@@ -3,10 +3,13 @@
 //! Scanning and cleaning share one directory walk ([`walk`]) so that what the
 //! user sees in the scan is exactly what gets deleted.
 
-use crate::rules::{Category, Matcher, Special, Target};
+use crate::config::QuarantinePolicy;
+use crate::quarantine::{Batch, Quarantine};
+use crate::rules::{Category, Matcher, Source, Special, Target, Trust};
+use crate::util::glob_match;
 use rayon::prelude::*;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
@@ -24,6 +27,19 @@ pub struct CleanStats {
     pub deleted: u64,
     /// Files that could not be removed (in use, no permission…).
     pub failed: u64,
+    /// Of `deleted`, how many went to quarantine instead of being erased.
+    pub quarantined: u64,
+}
+
+impl CleanStats {
+    pub fn merge(self, o: CleanStats) -> CleanStats {
+        CleanStats {
+            freed: self.freed + o.freed,
+            deleted: self.deleted + o.deleted,
+            failed: self.failed + o.failed,
+            quarantined: self.quarantined + o.quarantined,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,8 +78,53 @@ impl Shared {
 
 #[derive(Debug)]
 pub enum Event {
-    Scanned { id: &'static str, stats: Stats },
-    Cleaned { id: &'static str, stats: CleanStats },
+    Scanned { id: String, stats: Stats },
+    Cleaned { id: String, stats: CleanStats },
+}
+
+/// Decides between erasing and quarantining, and owns the open quarantine batch.
+pub struct Disposer {
+    policy: QuarantinePolicy,
+    batch: Option<Batch>,
+}
+
+impl Disposer {
+    pub fn new(policy: QuarantinePolicy) -> Self {
+        Self::with_quarantine(policy, &Quarantine::default_location())
+    }
+
+    pub fn with_quarantine(policy: QuarantinePolicy, q: &Quarantine) -> Self {
+        let batch = if policy == QuarantinePolicy::Off {
+            None
+        } else {
+            q.begin()
+        };
+        Self { policy, batch }
+    }
+
+    /// Should files of this category be restorable?
+    pub fn wants_quarantine(&self, trust: Trust, source: Source) -> bool {
+        match self.policy {
+            QuarantinePolicy::Off => false,
+            QuarantinePolicy::All => true,
+            QuarantinePolicy::MediumAndRules => trust != Trust::High || source == Source::Rule,
+        }
+    }
+
+    /// `Some(true)` = quarantined, `Some(false)` = erased, `None` = failed.
+    /// A failed quarantine never falls back to permanent deletion.
+    fn dispose(&self, path: &Path, size: u64, quarantine: bool) -> Option<bool> {
+        if quarantine {
+            return self.batch.as_ref()?.store(path, size).then_some(true);
+        }
+        remove_file(path).then_some(false)
+    }
+
+    pub fn finish(self) {
+        if let Some(b) = self.batch {
+            b.finish();
+        }
+    }
 }
 
 const JUNK_EXT: &[&str] = &["tmp", "temp", "chk", "dmp", "gid"];
@@ -82,7 +143,7 @@ const SKIP_TOP: &[&str] = &[
 ];
 const SKIP_ANY: &[&str] = &[".git", "node_modules", ".svn"];
 
-fn matches(m: &Matcher, path: &Path) -> bool {
+fn matches(m: &Matcher, path: &Path, len: u64) -> bool {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
@@ -99,11 +160,13 @@ fn matches(m: &Matcher, path: &Path) -> bool {
                     .extension()
                     .is_some_and(|e| JUNK_EXT.iter().any(|x| e.eq_ignore_ascii_case(x)))
         }
+        Matcher::Glob(patterns) => patterns.iter().any(|p| glob_match(p, &name)),
+        Matcher::Large(min) => len >= *min,
     }
 }
 
-fn old_enough(meta: &fs::Metadata, opts: &Options) -> bool {
-    if opts.min_age.is_zero() {
+fn old_enough(meta: &fs::Metadata, min_age: Duration) -> bool {
+    if min_age.is_zero() {
         return true;
     }
     match meta
@@ -111,7 +174,7 @@ fn old_enough(meta: &fs::Metadata, opts: &Options) -> bool {
         .ok()
         .and_then(|m| SystemTime::now().duration_since(m).ok())
     {
-        Some(age) => age >= opts.min_age,
+        Some(age) => age >= min_age,
         None => true, // timestamp in the future / unknown: not "recent use"
     }
 }
@@ -123,9 +186,10 @@ fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, &
     if !target.recursive {
         wd = wd.max_depth(1);
     }
-    let is_junk = matches!(target.matcher, Matcher::Junk);
+    let drive_wide = matches!(target.matcher, Matcher::Junk | Matcher::Large(_));
+    let min_age = target.min_age.unwrap_or(opts.min_age);
     let iter = wd.into_iter().filter_entry(|e| {
-        if !is_junk || !e.file_type().is_dir() || e.depth() == 0 {
+        if !drive_wide || !e.file_type().is_dir() || e.depth() == 0 {
             return true;
         }
         let name = e.file_name().to_string_lossy().to_lowercase();
@@ -136,11 +200,11 @@ fn walk(target: &Target, opts: &Options, sh: &Shared, mut f: impl FnMut(&Path, &
         if i % 256 == 0 && sh.cancelled() {
             return;
         }
-        if !entry.file_type().is_file() || !matches(&target.matcher, entry.path()) {
+        if !entry.file_type().is_file() {
             continue;
         }
         if let Ok(meta) = fs::symlink_metadata(entry.path()) {
-            if old_enough(&meta, opts) {
+            if matches(&target.matcher, entry.path(), meta.len()) && old_enough(&meta, min_age) {
                 f(entry.path(), &meta);
             }
         }
@@ -176,20 +240,28 @@ fn remove_file(path: &Path) -> bool {
     false
 }
 
-pub fn clean_target(t: &Target, opts: &Options, sh: &Shared) -> CleanStats {
+pub fn clean_target(
+    t: &Target,
+    opts: &Options,
+    sh: &Shared,
+    disp: &Disposer,
+    quarantine: bool,
+) -> CleanStats {
     let mut s = CleanStats::default();
     walk(t, opts, sh, |p, m| {
-        if remove_file(p) {
-            s.freed += m.len();
-            s.deleted += 1;
-            sh.bytes.fetch_add(m.len(), Relaxed);
-            sh.files.fetch_add(1, Relaxed);
-        } else {
-            s.failed += 1;
+        match disp.dispose(p, m.len(), quarantine) {
+            Some(q) => {
+                s.freed += m.len();
+                s.deleted += 1;
+                s.quarantined += u64::from(q);
+                sh.bytes.fetch_add(m.len(), Relaxed);
+                sh.files.fetch_add(1, Relaxed);
+            }
+            None => s.failed += 1,
         }
     });
-    // Tidy up folders that became empty (never the root itself, never for filtered cleans).
-    if matches!(t.matcher, Matcher::Any) && t.recursive && !sh.cancelled() {
+    // Tidy up folders that became empty (never the root itself).
+    if t.prune && matches!(t.matcher, Matcher::Any) && t.recursive && !sh.cancelled() {
         for e in WalkDir::new(&t.root)
             .contents_first(true)
             .min_depth(1)
@@ -220,26 +292,29 @@ pub fn scan_category(c: &Category, opts: &Options, sh: &Shared) -> Stats {
         })
 }
 
-pub fn clean_category(c: &Category, opts: &Options, sh: &Shared) -> CleanStats {
-    if let Special::RecycleBin(root) = &c.special {
-        let before = crate::sys::recycle_bin_size(root);
-        let ok = crate::sys::empty_recycle_bin(root);
-        let freed = if ok { before.bytes } else { 0 };
-        sh.bytes.fetch_add(freed, Relaxed);
-        return CleanStats {
-            freed,
-            deleted: if ok { before.files } else { 0 },
-            failed: u64::from(!ok && before.files > 0),
-        };
+/// Cleans one category. Review-only categories are never cleaned wholesale.
+pub fn clean_category(c: &Category, opts: &Options, sh: &Shared, disp: &Disposer) -> CleanStats {
+    match &c.special {
+        Special::ReviewOnly => return CleanStats::default(),
+        Special::RecycleBin(root) => {
+            let before = crate::sys::recycle_bin_size(root);
+            let ok = crate::sys::empty_recycle_bin(root);
+            let freed = if ok { before.bytes } else { 0 };
+            sh.bytes.fetch_add(freed, Relaxed);
+            return CleanStats {
+                freed,
+                deleted: if ok { before.files } else { 0 },
+                failed: u64::from(!ok && before.files > 0),
+                quarantined: 0,
+            };
+        }
+        Special::None => {}
     }
+    let q = disp.wants_quarantine(c.trust, c.source);
     c.targets
         .par_iter()
-        .map(|t| clean_target(t, opts, sh))
-        .reduce(CleanStats::default, |a, b| CleanStats {
-            freed: a.freed + b.freed,
-            deleted: a.deleted + b.deleted,
-            failed: a.failed + b.failed,
-        })
+        .map(|t| clean_target(t, opts, sh, disp, q))
+        .reduce(CleanStats::default, CleanStats::merge)
 }
 
 /// Scans categories in parallel, reporting each one as soon as it finishes.
@@ -249,19 +324,87 @@ pub fn scan_all(cats: &[Category], opts: &Options, sh: &Shared, tx: &Sender<Even
             return;
         }
         let stats = scan_category(c, opts, sh);
-        let _ = tx.send(Event::Scanned { id: c.id, stats });
+        let _ = tx.send(Event::Scanned {
+            id: c.id.clone(),
+            stats,
+        });
     });
 }
 
 /// Cleans categories in parallel.
-pub fn clean_all(cats: &[Category], opts: &Options, sh: &Shared, tx: &Sender<Event>) {
+pub fn clean_all(
+    cats: &[Category],
+    opts: &Options,
+    sh: &Shared,
+    disp: &Disposer,
+    tx: &Sender<Event>,
+) {
     cats.par_iter().for_each_with(tx.clone(), |tx, c| {
         if sh.cancelled() {
             return;
         }
-        let stats = clean_category(c, opts, sh);
-        let _ = tx.send(Event::Cleaned { id: c.id, stats });
+        let stats = clean_category(c, opts, sh, disp);
+        let _ = tx.send(Event::Cleaned {
+            id: c.id.clone(),
+            stats,
+        });
     });
+}
+
+#[derive(Clone, Debug)]
+pub struct FileInfo {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+/// The `limit` biggest files of a category (for the review dialog).
+pub fn list_files(c: &Category, opts: &Options, sh: &Shared, limit: usize) -> Vec<FileInfo> {
+    let mut all: Vec<FileInfo> = Vec::new();
+    for t in &c.targets {
+        walk(t, opts, sh, |p, m| {
+            all.push(FileInfo {
+                path: p.to_path_buf(),
+                size: m.len(),
+            });
+            // keep memory bounded on huge drives
+            if all.len() >= limit * 8 {
+                all.sort_by_key(|f| std::cmp::Reverse(f.size));
+                all.truncate(limit);
+            }
+        });
+    }
+    all.sort_by_key(|f| std::cmp::Reverse(f.size));
+    all.truncate(limit);
+    all
+}
+
+/// Deletes files the user picked in the review dialog. Files the classifier marks
+/// Low (protected) are refused no matter what was selected.
+pub fn delete_files(
+    files: &[FileInfo],
+    disp: &Disposer,
+    quarantine: bool,
+    learned: Option<&crate::intel::Learned>,
+) -> CleanStats {
+    let mut s = CleanStats::default();
+    for f in files {
+        if crate::intel::classify(&f.path, f.size, learned, None).trust == Trust::Low {
+            s.failed += 1;
+            continue;
+        }
+        match disp.dispose(&f.path, f.size, quarantine) {
+            Some(q) => {
+                s.freed += f.size;
+                s.deleted += 1;
+                s.quarantined += u64::from(q);
+                if let Some(l) = learned {
+                    l.record_accept(&f.path, f.size);
+                }
+            }
+            None => s.failed += 1,
+        }
+    }
+    s
 }
 
 #[cfg(test)]
@@ -277,11 +420,20 @@ mod tests {
         d
     }
 
+    fn off() -> Disposer {
+        Disposer::with_quarantine(
+            QuarantinePolicy::Off,
+            &Quarantine::at(std::env::temp_dir().join("wc-unused")),
+        )
+    }
+
     fn target(root: &Path, matcher: Matcher) -> Target {
         Target {
             root: root.to_path_buf(),
             matcher,
             recursive: true,
+            prune: true,
+            min_age: None,
         }
     }
 
@@ -300,7 +452,7 @@ mod tests {
                 files: 2
             }
         );
-        let c = clean_target(&t, &opts, &sh);
+        let c = clean_target(&t, &opts, &sh, &off(), false);
         assert_eq!((c.freed, c.deleted, c.failed), (1500, 2, 0));
         assert!(d.exists(), "root must survive");
         assert!(!d.join("a").exists(), "empty subfolders are pruned");
@@ -314,7 +466,7 @@ mod tests {
         let (opts, sh) = (Options::from_hours(1), Shared::default());
         let t = target(&d, Matcher::Any);
         assert_eq!(scan_target(&t, &opts, &sh).files, 0);
-        assert_eq!(clean_target(&t, &opts, &sh).deleted, 0);
+        assert_eq!(clean_target(&t, &opts, &sh, &off(), false).deleted, 0);
         assert!(d.join("fresh.tmp").exists());
         let _ = fs::remove_dir_all(&d);
     }
@@ -333,7 +485,7 @@ mod tests {
         let (opts, sh) = (Options::from_hours(0), Shared::default());
         let t = target(&d, Matcher::Junk);
         assert_eq!(scan_target(&t, &opts, &sh).files, 2);
-        clean_target(&t, &opts, &sh);
+        clean_target(&t, &opts, &sh, &off(), false);
         assert!(d.join("Windows/a.tmp").exists());
         assert!(d.join("proj/.git/b.tmp").exists());
         assert!(d.join("docs/report.docx").exists());
@@ -352,6 +504,8 @@ mod tests {
             root: d.clone(),
             matcher: Matcher::Prefix("thumbcache_"),
             recursive: false,
+            prune: false,
+            min_age: None,
         };
         let (opts, sh) = (Options::from_hours(0), Shared::default());
         assert_eq!(scan_target(&t, &opts, &sh).files, 1);
@@ -374,10 +528,114 @@ mod tests {
     #[test]
     fn catalog_has_unique_ids() {
         let c = crate::rules::catalog(None);
-        let mut ids: Vec<_> = c.iter().map(|c| c.id).collect();
+        let mut ids: Vec<_> = c.iter().map(|c| c.id.clone()).collect();
         ids.sort_unstable();
         let n = ids.len();
         ids.dedup();
         assert_eq!(n, ids.len());
+    }
+
+    #[test]
+    fn retention_rule_deletes_only_old_matching_files() {
+        let d = tmpdir("rule");
+        let (old, new, other) = (d.join("old.mp4"), d.join("new.mp4"), d.join("old.txt"));
+        for f in [&old, &new, &other] {
+            fs::write(f, b"video").unwrap();
+        }
+        let four_days = SystemTime::now() - Duration::from_secs(4 * 86_400);
+        for f in [&old, &other] {
+            fs::File::options()
+                .write(true)
+                .open(f)
+                .unwrap()
+                .set_modified(four_days)
+                .unwrap();
+        }
+        let rule = crate::config::RetentionRule {
+            id: "cams".into(),
+            folder: d.clone(),
+            older_than: 3,
+            unit: crate::config::Unit::Days,
+            patterns: vec!["*.mp4".into()],
+            ..Default::default()
+        };
+        // validate_folder blocks protected paths; a temp dir is fine
+        let cats = crate::rules::rule_categories(&[rule]);
+        assert_eq!(cats.len(), 1);
+        let (opts, sh) = (Options::from_hours(0), Shared::default());
+        assert_eq!(
+            scan_category(&cats[0], &opts, &sh),
+            Stats { bytes: 5, files: 1 }
+        );
+
+        // rule files are quarantined by default policy → restorable
+        let q = Quarantine::at(d.join("q"));
+        let disp = Disposer::with_quarantine(QuarantinePolicy::MediumAndRules, &q);
+        let st = clean_category(&cats[0], &opts, &sh, &disp);
+        disp.finish();
+        assert_eq!((st.deleted, st.quarantined), (1, 1));
+        assert!(!old.exists() && new.exists() && other.exists());
+        let id = q.list()[0].id.clone();
+        assert_eq!(q.restore(&id).restored, 1);
+        assert!(old.exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn high_trust_cache_is_erased_not_quarantined_by_default() {
+        let d = tmpdir("hi");
+        fs::write(d.join("a.bin"), b"x").unwrap();
+        let q = Quarantine::at(d.join("q"));
+        let disp = Disposer::with_quarantine(QuarantinePolicy::MediumAndRules, &q);
+        assert!(!disp.wants_quarantine(Trust::High, Source::Builtin));
+        assert!(disp.wants_quarantine(Trust::Medium, Source::Builtin));
+        assert!(disp.wants_quarantine(Trust::High, Source::Rule));
+        let st = clean_target(
+            &target(&d.join(""), Matcher::Glob(vec!["*.bin".into()])),
+            &Options::from_hours(0),
+            &Shared::default(),
+            &disp,
+            false,
+        );
+        disp.finish();
+        assert_eq!((st.deleted, st.quarantined), (1, 0));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn review_only_category_is_never_cleaned_wholesale() {
+        let d = tmpdir("review");
+        fs::write(d.join("huge.iso"), vec![0u8; 2048]).unwrap();
+        let cat = Category {
+            id: "large_files".into(),
+            group: crate::rules::Group::Drive,
+            trust: Trust::Medium,
+            source: Source::Builtin,
+            needs_admin: false,
+            special: Special::ReviewOnly,
+            targets: vec![target(&d, Matcher::Large(1024))],
+        };
+        let (opts, sh) = (Options::from_hours(0), Shared::default());
+        assert_eq!(scan_category(&cat, &opts, &sh).files, 1);
+        assert_eq!(clean_category(&cat, &opts, &sh, &off()).deleted, 0);
+        assert!(d.join("huge.iso").exists());
+        let files = list_files(&cat, &opts, &sh, 10);
+        assert_eq!(files.len(), 1);
+        // user explicitly deletes it → allowed (Medium), but protected types are refused
+        let st = delete_files(
+            &files,
+            &off(),
+            false,
+            Some(&crate::intel::Learned::in_memory()),
+        );
+        assert_eq!(st.deleted, 1);
+        fs::write(d.join("tool.exe"), b"x").unwrap();
+        let exe = [FileInfo {
+            path: d.join("tool.exe"),
+            size: 1,
+        }];
+        assert_eq!(delete_files(&exe, &off(), false, None).failed, 1);
+        assert!(d.join("tool.exe").exists());
+        let _ = fs::remove_dir_all(&d);
     }
 }

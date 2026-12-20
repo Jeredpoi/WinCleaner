@@ -1,34 +1,31 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use wincleaner::{config::Config, rules, scanner};
+use wincleaner::{config::Config, headless, rules, scanner, util::fmt_bytes};
 
-fn fmt_bytes(b: u64) -> String {
-    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let (mut v, mut i) = (b as f64, 0);
-    while v >= 1024.0 && i < U.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 {
-        format!("{b} B")
-    } else {
-        format!("{v:.1} {}", U[i])
+fn main() {
+    let mut cfg = Config::load();
+    match std::env::args().nth(1).as_deref() {
+        Some("--startup") => headless::startup(&cfg),
+        Some("--auto-clean") => {
+            headless::auto_clean(&mut cfg);
+        }
+        Some("--remind") => headless::remind(&cfg),
+        // Developer helper: print what a scan would find (all trust levels, no deletion).
+        _ => scan_report(&cfg),
     }
 }
 
-/// Temporary headless mode: `wincleaner --scan` prints what could be cleaned.
-fn main() {
-    let cfg = Config::load();
+fn scan_report(cfg: &Config) {
     let opts = scanner::Options::from_hours(cfg.min_age_hours);
     let sh = scanner::Shared::default();
     let drive = std::env::var("SystemDrive")
         .ok()
         .map(|d| std::path::PathBuf::from(format!("{d}\\")));
-    let cats = rules::catalog(drive.as_deref());
+    let mut cats = rules::catalog(drive.as_deref());
+    cats.extend(rules::rule_categories(&cfg.rules));
     let (tx, rx) = std::sync::mpsc::channel();
     scanner::scan_all(&cats, &opts, &sh, &tx);
     drop(tx);
-    let mut total = 0;
     for ev in rx {
         if let scanner::Event::Scanned { id, stats } = ev {
             println!(
@@ -36,8 +33,6 @@ fn main() {
                 fmt_bytes(stats.bytes),
                 stats.files
             );
-            total += stats.bytes;
         }
     }
-    println!("TOTAL {}", fmt_bytes(total));
 }
