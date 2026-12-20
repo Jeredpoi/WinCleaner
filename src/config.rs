@@ -118,8 +118,10 @@ pub struct Config {
     /// Quarantined files are purged after this many days.
     pub quarantine_days: u32,
     pub rules: Vec<RetentionRule>,
-    /// Opt-in: ask cloud providers for a hint about unknown files (never sends paths).
-    pub cloud_enabled: bool,
+    /// Use the knowledge bases (bundled rules, Microsoft Disk Cleanup, optional Winapp2).
+    /// Everything is matched locally; nothing is sent anywhere.
+    #[serde(alias = "cloud_enabled")]
+    pub intel_enabled: bool,
 }
 
 impl Default for Schedule {
@@ -158,7 +160,7 @@ impl Default for Config {
             quarantine: QuarantinePolicy::MediumAndRules,
             quarantine_days: 7,
             rules: Vec::new(),
-            cloud_enabled: false,
+            intel_enabled: true,
         }
     }
 }

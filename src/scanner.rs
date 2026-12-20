@@ -500,10 +500,11 @@ pub fn delete_files(
     disp: &Disposer,
     quarantine: bool,
     learned: Option<&crate::intel::Learned>,
+    db: Option<&crate::db::Db>,
 ) -> CleanStats {
     let mut s = CleanStats::default();
     for f in files {
-        if crate::intel::classify(&f.path, f.size, learned, None).trust == Trust::Low {
+        if crate::intel::classify(&f.path, f.size, learned, db).trust == Trust::Low {
             s.failed += 1;
             continue;
         }
@@ -744,6 +745,7 @@ mod tests {
             &off(),
             false,
             Some(&crate::intel::Learned::in_memory()),
+            None,
         );
         assert_eq!(st.deleted, 1);
         fs::write(d.join("tool.exe"), b"x").unwrap();
@@ -751,7 +753,7 @@ mod tests {
             path: d.join("tool.exe"),
             size: 1,
         }];
-        assert_eq!(delete_files(&exe, &off(), false, None).failed, 1);
+        assert_eq!(delete_files(&exe, &off(), false, None, None).failed, 1);
         assert!(d.join("tool.exe").exists());
         let _ = fs::remove_dir_all(&d);
     }

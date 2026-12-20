@@ -22,6 +22,16 @@ fn scan_report(cfg: &Config) {
         .ok()
         .map(|d| std::path::PathBuf::from(format!("{d}\\")));
     let mut cats = rules::catalog(drive.as_deref());
+    if cfg.intel_enabled {
+        let db = wincleaner::db::Db::load();
+        eprintln!(
+            "knowledge bases: {} sources, {} rules",
+            db.sources.len(),
+            db.rule_count()
+        );
+        let extra = wincleaner::db::categories(&db, &cats);
+        cats.extend(extra);
+    }
     cats.extend(rules::rule_categories(&cfg.rules));
     let (tx, rx) = std::sync::mpsc::channel();
     scanner::scan_all(&cats, &opts, &sh, &tx);
