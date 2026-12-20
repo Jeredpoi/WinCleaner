@@ -1,5 +1,6 @@
 //! "Folder rules": keep files in a folder for N hours/days, then delete them.
 
+use super::auto_page::pages_widgets as pw;
 use super::icons::Icon;
 use super::theme::{self, alpha};
 use super::widgets::{self, Btn, Kind, button, mono, semi, text};
@@ -9,7 +10,9 @@ use crate::retention::{self, RuleError};
 use crate::rules;
 use crate::scanner::{self, Options};
 use crate::util::fmt_size;
-use eframe::egui::{self, Align, CornerRadius, Layout, Sense, Stroke, StrokeKind, Ui, vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -27,6 +30,10 @@ pub struct RulesUi {
     pub err: Option<&'static str>,
     pub asked: HashMap<String, Instant>,
     pub dirty_at: Option<Instant>,
+    /// A native folder dialog is open; its answer arrives here.
+    pub pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
+    /// The advanced "paste a path" field is shown.
+    pub typed: bool,
 }
 
 impl RulesUi {
@@ -54,10 +61,220 @@ fn error_text(l: crate::config::Lang, e: &RuleError) -> &'static str {
             "The folder is a link (junction/symlink). Use the real folder.",
         ),
         RuleError::NotAFolder => l.tr("Такой папки нет.", "No such folder."),
+        RuleError::NotConfirmed => l.tr(
+            "Поставьте галочку: правило будет удалять файлы без вопросов.",
+            "Tick the box: the rule will delete files without asking.",
+        ),
+        RuleError::PersonalTooBroad => l.tr(
+            "Это личная папка (Документы, Рабочий стол, Загрузки…). Для автоудаления задайте типы файлов или срок от 1 дня.",
+            "This is a personal folder (Documents, Desktop, Downloads…). For automatic deletion set file types or an age of 1 day or more.",
+        ),
+    }
+}
+
+/// `(name, parent)` of a folder for display: the name is what the user recognises.
+fn folder_parts(p: &std::path::Path) -> (String, String) {
+    match p.file_name() {
+        Some(n) => (
+            n.to_string_lossy().into_owned(),
+            p.parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+        ),
+        None => (p.display().to_string(), String::new()),
     }
 }
 
 impl App {
+    /// Folder chooser of the rule editor: a native dialog, the chosen folder shown by name
+    /// with its parent dimmed, and a tucked-away "paste a path" field for power users.
+    fn folder_picker(&mut self, ui: &mut Ui, e: &mut Edit) {
+        let (p, l) = (self.p, self.l());
+        // Answer of a dialog that was open.
+        if let Some(rx) = &self.rules_ui.pick {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.rules_ui.pick = None;
+                    if let Some(path) = res {
+                        e.folder_text = path.display().to_string();
+                        e.rule.folder = path;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(120));
+                }
+                Err(_) => self.rules_ui.pick = None,
+            }
+        }
+        let busy = self.rules_ui.pick.is_some();
+        let browse;
+        if e.rule.folder.as_os_str().is_empty() {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
+            let pt = ui.painter();
+            pt.rect(
+                rect,
+                CornerRadius::same(theme::R_CARD),
+                alpha(p.acc, 0.05),
+                Stroke::new(1.0, p.line2),
+                StrokeKind::Inside,
+            );
+            super::icons::draw(
+                pt,
+                Icon::Folder,
+                pos2(rect.left() + 34.0, rect.center().y),
+                24.0,
+                p.t3,
+            );
+            pw::paint_trunc(
+                pt,
+                pos2(rect.left() + 64.0, rect.center().y - 10.0),
+                l.tr("Папка не выбрана", "No folder chosen"),
+                egui::FontId::new(13.5, theme::semi()),
+                p.t1,
+                rect.width() - 240.0,
+            );
+            pw::paint_trunc(
+                pt,
+                pos2(rect.left() + 64.0, rect.center().y + 10.0),
+                l.tr(
+                    "Откроется окно выбора — ничего вводить не нужно.",
+                    "A chooser opens — no typing needed.",
+                ),
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                p.t3,
+                rect.width() - 240.0,
+            );
+            let mut cu = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_center_size(
+                        rect.right_center() - vec2(80.0, 0.0),
+                        vec2(150.0, 36.0),
+                    ))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            browse = button(
+                &mut cu,
+                &p,
+                if busy {
+                    l.tr("Выбор…", "Choosing…")
+                } else {
+                    l.tr("Обзор…", "Browse…")
+                },
+                Kind::Primary,
+                Btn {
+                    icon: Some(Icon::Folder),
+                    disabled: busy,
+                    ..Btn::default()
+                },
+            )
+            .clicked();
+        } else {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+            let (name, parent) = folder_parts(&e.rule.folder);
+            let pt = ui.painter();
+            pt.rect(
+                rect,
+                CornerRadius::same(theme::R_CARD),
+                p.bg3,
+                Stroke::new(1.0, p.line2),
+                StrokeKind::Inside,
+            );
+            let tile =
+                Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(36.0, 36.0));
+            pt.rect_filled(tile, CornerRadius::same(theme::R_BTN), alpha(p.acc, 0.14));
+            super::icons::draw(pt, Icon::Folder, tile.center(), 18.0, p.acc);
+            let tw = rect.width() - 64.0 - 200.0;
+            pw::paint_trunc(
+                pt,
+                pos2(rect.left() + 64.0, rect.center().y - 10.0),
+                &name,
+                egui::FontId::new(14.0, theme::semi()),
+                p.t1,
+                tw,
+            );
+            pw::paint_trunc(
+                pt,
+                pos2(rect.left() + 64.0, rect.center().y + 10.0),
+                &parent,
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                p.t3,
+                tw,
+            );
+            let mut cu = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_center_size(
+                        rect.right_center() - vec2(96.0, 0.0),
+                        vec2(176.0, 32.0),
+                    ))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            if widgets::icon_button(
+                &mut cu,
+                &p,
+                Icon::Close,
+                l.tr("Убрать папку", "Remove folder"),
+            )
+            .clicked()
+            {
+                e.rule.folder = std::path::PathBuf::new();
+                e.folder_text.clear();
+            }
+            browse = button(
+                &mut cu,
+                &p,
+                l.tr("Изменить…", "Change…"),
+                Kind::Secondary,
+                Btn {
+                    compact: true,
+                    disabled: busy,
+                    ..Btn::default()
+                },
+            )
+            .clicked();
+        }
+        if browse {
+            let start = e.rule.folder.clone();
+            let title = l
+                .tr("Выберите папку для правила", "Choose a folder for the rule")
+                .to_owned();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::sys::pick_folder(&title, Some(&start)));
+            });
+            self.rules_ui.pick = Some(rx);
+        }
+        // Advanced: paste a path.
+        let label = if self.rules_ui.typed {
+            l.tr("Скрыть ввод пути", "Hide path entry")
+        } else {
+            l.tr("Вставить путь вручную", "Paste a path instead")
+        };
+        if button(
+            ui,
+            &p,
+            label,
+            Kind::Ghost,
+            Btn {
+                compact: true,
+                ..Btn::default()
+            },
+        )
+        .clicked()
+        {
+            self.rules_ui.typed = !self.rules_ui.typed;
+        }
+        if self.rules_ui.typed {
+            let w = ui.available_width();
+            if widgets::field(ui, &p, &mut e.folder_text, "D:\\Recordings", w.min(560.0)).changed()
+            {
+                e.rule.folder = e.folder_text.trim().into();
+            }
+        }
+    }
+
     fn ask_preview(&mut self, rule: &RetentionRule, force: bool) {
         if rule.id.is_empty() {
             return;
@@ -212,79 +429,132 @@ impl App {
                     let pv = self.rules_ui.previews.get(&r.id);
                     widgets::card(ui, &p, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                ui.label(mono(r.folder.display().to_string(), 13.0, p.t1));
-                                let masks = if r.patterns.is_empty() {
-                                    l.tr("все файлы", "all files").to_owned()
-                                } else {
-                                    r.patterns.join(" ")
-                                };
-                                let unit = match r.unit {
-                                    Unit::Minutes => l.tr("мин.", "min"),
-                                    Unit::Hours => l.tr("ч", "h"),
-                                    Unit::Days => l.tr("дн.", "d"),
-                                };
-                                ui.label(text(
-                                    format!(
-                                        "{} {} {unit} · {masks} · {}",
-                                        l.tr("старше", "older than"),
-                                        r.older_than,
-                                        if r.silent {
-                                            l.tr("удалять тихо", "delete silently")
-                                        } else {
-                                            l.tr("спрашивать", "ask first")
-                                        }
-                                    ),
-                                    12.0,
-                                    p.t2,
-                                ));
-                                ui.label(text(
-                                    if !r.enabled {
-                                        l.tr("правило выключено", "rule is off").to_owned()
-                                    } else if let Some(pv) = pv {
-                                        format!(
-                                            "{} {} · {} — {}",
-                                            pv.stats.files,
-                                            l.tr("файлов", "files"),
-                                            fmt_size(l == crate::config::Lang::Ru, pv.stats.bytes),
-                                            l.tr("под правилом сейчас", "under the rule now")
-                                        )
-                                    } else {
-                                        l.tr("проверяю…", "checking…").to_owned()
-                                    },
-                                    12.0,
-                                    p.t3,
-                                ));
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if widgets::icon_button(
-                                    ui,
-                                    &p,
-                                    Icon::Trash,
-                                    l.tr("Удалить правило", "Delete rule"),
+                        let (rect, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
+                        let ctl_w = 132.0;
+                        let tile =
+                            Rect::from_min_size(rect.left_top() + vec2(0.0, 7.0), vec2(40.0, 40.0));
+                        let pt = ui.painter();
+                        pt.rect_filled(
+                            tile,
+                            CornerRadius::same(theme::R_BTN),
+                            alpha(p.acc, if r.enabled { 0.14 } else { 0.06 }),
+                        );
+                        super::icons::draw(
+                            pt,
+                            Icon::Folder,
+                            tile.center(),
+                            20.0,
+                            if r.enabled { p.acc } else { p.t3 },
+                        );
+                        let tx = rect.left() + 54.0;
+                        let tw = (rect.width() - 54.0 - ctl_w - 8.0).max(60.0);
+                        let (name, parent) = folder_parts(&r.folder);
+                        let nw = pw::paint_trunc(
+                            pt,
+                            pos2(tx, rect.top() + 12.0),
+                            &name,
+                            egui::FontId::new(13.5, theme::semi()),
+                            if r.enabled { p.t1 } else { p.t3 },
+                            tw * 0.55,
+                        );
+                        pw::paint_trunc(
+                            pt,
+                            pos2(tx + nw + 8.0, rect.top() + 12.0),
+                            &parent,
+                            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                            p.t3,
+                            (tw - nw - 8.0).max(0.0),
+                        );
+                        let masks = if r.patterns.is_empty() {
+                            l.tr("все файлы", "all files").to_owned()
+                        } else {
+                            r.patterns.join(" ")
+                        };
+                        let unit = match r.unit {
+                            Unit::Minutes => l.tr("мин.", "min"),
+                            Unit::Hours => l.tr("ч", "h"),
+                            Unit::Days => l.tr("дн.", "d"),
+                        };
+                        let how = if r.silent {
+                            l.tr("удалять автоматически", "delete automatically")
+                        } else {
+                            l.tr("сначала спрашивать", "ask first")
+                        };
+                        pw::paint_trunc(
+                            pt,
+                            pos2(tx, rect.top() + 30.0),
+                            &format!(
+                                "{} {} {unit} · {masks} · {how}",
+                                l.tr("старше", "older than"),
+                                r.older_than
+                            ),
+                            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                            p.t2,
+                            tw,
+                        );
+                        let status = if !r.enabled {
+                            l.tr("правило выключено", "rule is off").to_owned()
+                        } else if let Some(pv) = pv {
+                            if pv.stats.files == 0 {
+                                l.tr(
+                                    "сейчас ничего не подпадает под правило",
+                                    "nothing matches the rule right now",
                                 )
-                                .clicked()
-                                {
-                                    remove = Some(i);
-                                }
-                                if widgets::icon_button(
-                                    ui,
-                                    &p,
-                                    Icon::Sliders,
-                                    l.tr("Изменить", "Edit"),
+                                .to_owned()
+                            } else {
+                                format!(
+                                    "{} · {} — {}",
+                                    pw::files(l == crate::config::Lang::Ru, pv.stats.files),
+                                    fmt_size(l == crate::config::Lang::Ru, pv.stats.bytes),
+                                    l.tr("под правилом сейчас", "under the rule now")
                                 )
-                                .clicked()
-                                {
-                                    edit = Some(i);
-                                }
-                                widgets::toggle(ui, &p, &mut r.enabled);
-                            });
-                        });
+                            }
+                        } else {
+                            l.tr("проверяю…", "checking…").to_owned()
+                        };
+                        pw::paint_trunc(
+                            pt,
+                            pos2(tx, rect.top() + 48.0),
+                            &status,
+                            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                            p.t3,
+                            tw,
+                        );
+                        let ctl = Rect::from_min_size(
+                            rect.right_top() + vec2(-ctl_w, 0.0),
+                            vec2(ctl_w, 54.0),
+                        );
+                        let mut cu = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(ctl)
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        if widgets::icon_button(
+                            &mut cu,
+                            &p,
+                            Icon::Trash,
+                            l.tr("Удалить правило", "Delete rule"),
+                        )
+                        .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                        if widgets::icon_button(
+                            &mut cu,
+                            &p,
+                            Icon::Sliders,
+                            l.tr("Изменить", "Edit"),
+                        )
+                        .clicked()
+                        {
+                            edit = Some(i);
+                        }
+                        widgets::toggle(&mut cu, &p, &mut r.enabled);
                     });
                     ui.add_space(8.0);
                 }
+                ui.add_space(theme::PAD);
             });
         if let Some(i) = remove {
             self.cfg.rules.remove(i);
@@ -321,12 +591,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 10.0;
                     ui.label(semi(l.tr("Правило", "Rule"), 14.0, p.t1));
                     ui.label(text(l.tr("Папка", "Folder"), 12.0, p.t3));
-                    let w = ui.available_width();
-                    if widgets::field(ui, &p, &mut e.folder_text, "D:\\Recordings", w.min(560.0))
-                        .changed()
-                    {
-                        e.rule.folder = e.folder_text.trim().into();
-                    }
+                    self.folder_picker(ui, e);
                     ui.label(text(
                         l.tr("Удалять файлы старше", "Delete files older than"),
                         12.0,
@@ -356,21 +621,59 @@ impl App {
                         e.rule.patterns =
                             e.mask_text.split_whitespace().map(str::to_owned).collect();
                     }
-                    ui.label(text(l.tr("Действие", "Action"), 12.0, p.t3));
+                    ui.label(text(l.tr("Что делать с просроченным", "What to do with overdue files"), 12.0, p.t3));
                     let cur = usize::from(!e.rule.silent);
                     if let Some(i) = widgets::segmented(
                         ui,
                         &p,
                         &[
-                            l.tr(
-                                "Удалять тихо (в карантин)",
-                                "Delete silently (to quarantine)",
-                            ),
-                            l.tr("Спрашивать", "Ask first"),
+                            l.tr("Удалять автоматически", "Delete automatically"),
+                            l.tr("Сначала спрашивать", "Ask me first"),
                         ],
                         cur,
                     ) {
                         e.rule.silent = i == 0;
+                    }
+                    let recycle = self.cfg.quarantine.is_recycle();
+                    ui.label(text(
+                        if !e.rule.silent {
+                            l.tr(
+                                "Найденное покажется в результатах очистки — вы сами решаете, что удалить.",
+                                "Matches appear in the cleaning results — you decide what to delete.",
+                            )
+                        } else if recycle {
+                            l.tr(
+                                "Правило срабатывает в фоне, без окон. Файлы уходят в Корзину — их можно вернуть.",
+                                "The rule runs in the background, silently. Files go to the Recycle Bin and can be restored.",
+                            )
+                        } else {
+                            l.tr(
+                                "Правило срабатывает в фоне, без окон. Файлы удаляются навсегда (режим меняется в «Автоматизации»).",
+                                "The rule runs in the background, silently. Files are deleted permanently (change the mode under Automation).",
+                            )
+                        },
+                        12.0,
+                        if e.rule.silent && !recycle { p.me } else { p.t3 },
+                    ));
+                    if e.rule.silent {
+                        let on = e.rule.silent_confirmed;
+                        ui.horizontal(|ui| {
+                            let state = if on { widgets::Check::On } else { widgets::Check::Off };
+                            if widgets::checkbox(ui, &p, state, false) {
+                                e.rule.silent_confirmed = !on;
+                            }
+                            ui.label(text(
+                                l.tr(
+                                    "Понимаю: подходящие файлы будут удаляться без вопросов",
+                                    "I understand: matching files are deleted without asking",
+                                ),
+                                13.0,
+                                p.t1,
+                            ));
+                        });
+                        if let Err(err @ RuleError::PersonalTooBroad) = retention::validate_silent(&e.rule) {
+                            ui.label(text(error_text(l, &err), 12.0, p.me));
+                        }
                     }
                     let mut rec = e.rule.recursive;
                     ui.horizontal(|ui| {
@@ -501,8 +804,15 @@ impl App {
             self.ask_preview(&r, false);
         }
         if save {
-            match retention::validate_rule(&e.rule) {
-                Ok(_) => {
+            let checked = retention::validate_rule(&e.rule).and_then(|_| {
+                if e.rule.silent {
+                    retention::validate_silent(&e.rule)
+                } else {
+                    Ok(())
+                }
+            });
+            match checked {
+                Ok(()) => {
                     if e.rule.name.is_empty() {
                         e.rule.name = e
                             .rule

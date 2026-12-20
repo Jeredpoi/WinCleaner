@@ -4,7 +4,7 @@
 //! user sees in the scan is exactly what gets deleted.
 
 use crate::config::QuarantinePolicy;
-use crate::quarantine::{Batch, Quarantine};
+use crate::quarantine::Quarantine;
 use crate::rules::{Category, Matcher, Source, Special, Target, Trust};
 use crate::util::glob_match;
 use rayon::prelude::*;
@@ -82,49 +82,64 @@ pub enum Event {
     Cleaned { id: String, stats: CleanStats },
 }
 
-/// Decides between erasing and quarantining, and owns the open quarantine batch.
+/// Moves one file to the Recycle Bin; `false` leaves it untouched.
+type Recycler = Box<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// Decides between erasing a file and sending it to the Recycle Bin.
 pub struct Disposer {
     policy: QuarantinePolicy,
-    batch: Option<Batch>,
+    recycler: Recycler,
 }
 
 impl Disposer {
     pub fn new(policy: QuarantinePolicy) -> Self {
-        Self::with_quarantine(policy, &Quarantine::default_location())
-    }
-
-    pub fn with_quarantine(policy: QuarantinePolicy, q: &Quarantine) -> Self {
-        let batch = if policy == QuarantinePolicy::Off {
-            None
-        } else {
-            q.begin()
-        };
-        Self { policy, batch }
-    }
-
-    /// Should files of this category be restorable?
-    pub fn wants_quarantine(&self, trust: Trust, source: Source) -> bool {
-        match self.policy {
-            QuarantinePolicy::Off => false,
-            QuarantinePolicy::All => true,
-            QuarantinePolicy::MediumAndRules => trust != Trust::High || source == Source::Rule,
+        Self {
+            policy,
+            recycler: Box::new(crate::sys::recycle),
         }
     }
 
-    /// `Some(true)` = quarantined, `Some(false)` = erased, `None` = failed.
-    /// A failed quarantine never falls back to permanent deletion.
-    fn dispose(&self, path: &Path, size: u64, quarantine: bool) -> Option<bool> {
-        if quarantine {
-            return self.batch.as_ref()?.store(path, size).then_some(true);
+    /// Same as [`Disposer::new`]. The quarantine argument is kept for older call sites:
+    /// the own quarantine is gone, restorable deletions go to the Recycle Bin now.
+    pub fn with_quarantine(policy: QuarantinePolicy, _q: &Quarantine) -> Self {
+        Self::new(policy)
+    }
+
+    /// A disposer with its own "recycle" action (tests use a temp folder).
+    pub fn with_recycler(
+        policy: QuarantinePolicy,
+        recycler: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            policy,
+            recycler: Box::new(recycler),
+        }
+    }
+
+    /// Should files of this category go to the Recycle Bin (instead of being erased)?
+    /// Regenerable built-in caches never do: they would only fill the Bin.
+    pub fn wants_recycle(&self, trust: Trust, source: Source) -> bool {
+        self.policy.is_recycle() && (trust != Trust::High || source == Source::Rule)
+    }
+
+    /// Old name of [`Disposer::wants_recycle`].
+    pub fn wants_quarantine(&self, trust: Trust, source: Source) -> bool {
+        self.wants_recycle(trust, source)
+    }
+
+    /// `Some(true)` = sent to the Recycle Bin, `Some(false)` = erased, `None` = failed.
+    /// A failed Recycle Bin move never falls back to permanent deletion.
+    fn dispose(&self, path: &Path, _size: u64, recycle: bool) -> Option<bool> {
+        if recycle {
+            if !self.policy.is_recycle() {
+                return None;
+            }
+            return (self.recycler)(path).then_some(true);
         }
         remove_file(path).then_some(false)
     }
 
-    pub fn finish(self) {
-        if let Some(b) = self.batch {
-            b.finish();
-        }
-    }
+    pub fn finish(self) {}
 }
 
 const JUNK_EXT: &[&str] = &["tmp", "temp", "chk", "dmp", "gid"];
@@ -194,6 +209,35 @@ fn matches(m: &Matcher, path: &Path, len: u64) -> bool {
     }
 }
 
+/// `true` for files whose data lives in the cloud (offline / recall-on-access attributes).
+#[cfg(windows)]
+fn is_cloud_placeholder(meta: &walkdir::Metadata) -> bool {
+    use walkdir::os::windows::MetadataExt;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(not(windows))]
+fn is_cloud_placeholder(_: &walkdir::Metadata) -> bool {
+    false
+}
+
+/// Windows: the newer of modified/created. Elsewhere (development builds) just modified.
+#[cfg(windows)]
+fn newest_stamp(meta: &walkdir::Metadata) -> Option<SystemTime> {
+    match (meta.modified().ok(), meta.created().ok()) {
+        (Some(m), Some(c)) => Some(m.max(c)),
+        (m, c) => m.or(c),
+    }
+}
+
+#[cfg(not(windows))]
+fn newest_stamp(meta: &walkdir::Metadata) -> Option<SystemTime> {
+    meta.modified().ok()
+}
+
 fn age_ok(modified: Option<SystemTime>, min_age: Duration) -> bool {
     if min_age.is_zero() {
         return true;
@@ -208,6 +252,16 @@ fn age_ok(modified: Option<SystemTime>, min_age: Duration) -> bool {
 /// file. Symlinks and junctions are never followed (not even the root), and the
 /// target's `exclude` folders (covered by other categories, quarantine…) are skipped.
 fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&Path, u64, bool)) {
+    // A root that is itself excluded, or sits inside an excluded folder, is not walked at all.
+    if !t.exclude.is_empty() {
+        let root = crate::util::norm_path(&t.root);
+        if t.exclude
+            .iter()
+            .any(|x| root == *x || root.starts_with(&format!("{x}/")))
+        {
+            return;
+        }
+    }
     let mut wd = WalkDir::new(&t.root)
         .follow_links(false)
         .follow_root_links(false);
@@ -248,11 +302,15 @@ fn walk_raw(t: &Target, min_age: Duration, sh: &Shared, mut visit: impl FnMut(&P
             }
         }
         if let Ok(meta) = entry.metadata() {
-            visit(
-                entry.path(),
-                meta.len(),
-                age_ok(meta.modified().ok(), min_age),
-            );
+            // Cloud placeholders (OneDrive "files on demand") are not on this disk, and
+            // touching them would download or delete the cloud copy.
+            if is_cloud_placeholder(&meta) {
+                continue;
+            }
+            // A copied or moved file keeps its old modification time, so the newer of
+            // modified/created decides how "old" it really is here.
+            let stamp = newest_stamp(&meta);
+            visit(entry.path(), meta.len(), age_ok(stamp, min_age));
         }
     }
 }
@@ -693,16 +751,21 @@ mod tests {
             Stats { bytes: 5, files: 1 }
         );
 
-        // rule files are quarantined by default policy → restorable
-        let q = Quarantine::at(d.join("q"));
-        let disp = Disposer::with_quarantine(QuarantinePolicy::MediumAndRules, &q);
+        // rule files go to the Recycle Bin by default policy (a temp folder stands in)
+        let bin = tmpdir("rule-bin"); // outside the walked folder
+        fs::create_dir_all(&bin).unwrap();
+        let bin2 = bin.clone();
+        let disp = Disposer::with_recycler(QuarantinePolicy::MediumAndRules, move |p| {
+            std::fs::rename(p, bin2.join(p.file_name().unwrap())).is_ok()
+        });
         let st = clean_category(&cats[0], &opts, &sh, &disp);
         disp.finish();
         assert_eq!((st.deleted, st.quarantined), (1, 1));
         assert!(!old.exists() && new.exists() && other.exists());
-        let id = q.list()[0].id.clone();
-        assert_eq!(q.restore(&id).restored, 1);
-        assert!(old.exists());
+        assert!(
+            bin.join("old.mp4").exists(),
+            "the file is in the bin, not gone"
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -710,8 +773,7 @@ mod tests {
     fn high_trust_cache_is_erased_not_quarantined_by_default() {
         let d = tmpdir("hi");
         fs::write(d.join("a.bin"), b"x").unwrap();
-        let q = Quarantine::at(d.join("q"));
-        let disp = Disposer::with_quarantine(QuarantinePolicy::MediumAndRules, &q);
+        let disp = Disposer::with_recycler(QuarantinePolicy::MediumAndRules, |_| false);
         assert!(!disp.wants_quarantine(Trust::High, Source::Builtin));
         assert!(disp.wants_quarantine(Trust::Medium, Source::Builtin));
         assert!(disp.wants_quarantine(Trust::High, Source::Rule));
@@ -725,6 +787,58 @@ mod tests {
         disp.finish();
         assert_eq!((st.deleted, st.quarantined), (1, 0));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn exclusions_protect_files_in_the_root_and_roots_inside_excluded_folders() {
+        let d = tmpdir("excl-root");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("top.bin"), b"x").unwrap();
+        fs::write(d.join("sub").join("deep.bin"), b"x").unwrap();
+        let (opts, sh) = (Options::from_hours(0), Shared::default());
+        let mut t = target(&d, Matcher::Glob(vec!["*.bin".into()]));
+        assert_eq!(scan_target(&t, &opts, &sh).files, 2);
+        // the root itself is excluded
+        t.exclude = vec![crate::util::norm_path(&d)];
+        assert_eq!(scan_target(&t, &opts, &sh).files, 0);
+        // the root sits inside an excluded folder
+        t.exclude = vec![crate::util::norm_path(d.parent().unwrap())];
+        assert_eq!(scan_target(&t, &opts, &sh).files, 0);
+        // a single excluded file in the root
+        t.exclude = vec![crate::util::norm_path(&d.join("top.bin"))];
+        assert_eq!(scan_target(&t, &opts, &sh).files, 1);
+        let disp = off();
+        t.exclude = vec![crate::util::norm_path(&d)];
+        let st = clean_target(&t, &opts, &sh, &disp, false);
+        assert_eq!(st.deleted, 0);
+        assert!(d.join("top.bin").exists() && d.join("sub").join("deep.bin").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_recycle_never_falls_back_to_permanent_delete() {
+        let d = tmpdir("norecycle");
+        fs::write(d.join("a.bin"), b"x").unwrap();
+        let disp = Disposer::with_recycler(QuarantinePolicy::MediumAndRules, |_| false);
+        let st = clean_target(
+            &target(&d, Matcher::Glob(vec!["*.bin".into()])),
+            &Options::from_hours(0),
+            &Shared::default(),
+            &disp,
+            true,
+        );
+        assert_eq!((st.deleted, st.failed), (0, 1));
+        assert!(d.join("a.bin").exists(), "the file must survive");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn permanent_mode_never_calls_the_recycle_bin() {
+        let disp = Disposer::with_recycler(QuarantinePolicy::Off, |_| panic!("recycled"));
+        assert!(!disp.wants_recycle(Trust::Medium, Source::Rule));
+        assert!(!disp.wants_recycle(Trust::High, Source::Builtin));
+        // even a caller that insists on recycling cannot reach the bin in this mode
+        assert_eq!(disp.dispose(Path::new("/nonexistent"), 0, true), None);
     }
 
     #[test]

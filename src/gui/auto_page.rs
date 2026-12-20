@@ -1,41 +1,53 @@
 //! "Automation": what the app does by itself, and the deletion mode.
 
-use super::App;
-use super::theme::{self, alpha, mix};
-use super::widgets::{self, Btn, Kind, semi, text};
-use crate::config::{QuarantinePolicy, Unit};
-use eframe::egui::{self, Align, CornerRadius, Layout, Sense, Stroke, StrokeKind, Ui, vec2};
+#[path = "pages_widgets.rs"]
+pub mod pages_widgets;
 
-/// A selectable card with a radio dot. Returns `true` when clicked.
+use super::App;
+use super::theme::{self, mix};
+use super::widgets::{self, semi, text};
+use crate::config::{QuarantinePolicy, Unit};
+use eframe::egui::{self, CornerRadius, Sense, Stroke, StrokeKind, Ui, vec2};
+use pages_widgets as pw;
+
+/// A selectable card with a radio dot. Returns `true` when clicked. The hint wraps to
+/// two lines and is cut with an ellipsis after that, so long translations never overflow.
 pub fn radio_card(ui: &mut Ui, p: &theme::Pal, selected: bool, title: &str, hint: &str) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    let w = ui.available_width();
+    let text_w = (w - 48.0 - 16.0).max(40.0);
+    let mut job = egui::text::LayoutJob::simple(
+        hint.to_owned(),
+        egui::FontId::new(12.0, egui::FontFamily::Proportional),
+        p.t3,
+        text_w,
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.overflow_character = Some('…');
+    let hint_g = ui.painter().layout_job(job);
+    let h = (14.0 + 18.0 + hint_g.size().y + 14.0).max(56.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let s = theme::anim(ui.ctx(), r.id, selected, 0.12);
-    let h = theme::anim(ui.ctx(), r.id.with("h"), r.hovered(), 0.10);
+    let hv = theme::anim(ui.ctx(), r.id.with("h"), r.hovered(), 0.10);
     let pt = ui.painter();
     pt.rect(
         rect,
         CornerRadius::same(theme::R_CARD),
-        mix(p.bg2, p.bg3, h * 0.5),
+        mix(p.bg2, p.bg3, hv * 0.5),
         Stroke::new(1.0 + s, mix(p.line, p.acc, s)),
         StrokeKind::Inside,
     );
     let c = rect.left_center() + vec2(24.0, 0.0);
     pt.circle_stroke(c, 8.0, Stroke::new(1.5, mix(p.line2, p.acc, s)));
     pt.circle_filled(c, 4.0 * s, p.acc);
+    let top = rect.top() + 14.0;
     pt.text(
-        rect.left_center() + vec2(48.0, -9.0),
-        egui::Align2::LEFT_CENTER,
+        egui::pos2(rect.left() + 48.0, top),
+        egui::Align2::LEFT_TOP,
         title,
         egui::FontId::new(13.0, theme::semi()),
         p.t1,
     );
-    pt.text(
-        rect.left_center() + vec2(48.0, 10.0),
-        egui::Align2::LEFT_CENTER,
-        hint,
-        egui::FontId::new(12.0, egui::FontFamily::Proportional),
-        p.t3,
-    );
+    pt.galley(egui::pos2(rect.left() + 48.0, top + 20.0), hint_g, p.t3);
     widgets::focus_ring(ui, p, &r, rect, theme::R_CARD);
     widgets::pointer(&r);
     r.clicked()
@@ -85,11 +97,10 @@ impl App {
                     ui,
                     &p,
                     l.tr("Уведомлять о находках", "Notify about findings"),
-                    "",
+                    l.tr("Сообщение Windows, если проверка нашла что почистить", "A Windows notification when the check finds something"),
                     &mut self.cfg.startup_notify,
                 );
-                ui.horizontal(|ui| {
-                    ui.label(text(l.tr("Уведомлять, если найдено больше", "Notify if more than"), 13.0, p.t2));
+                pw::form_row(ui, &p, l.tr("Порог уведомления", "Notify above"), |ui| {
                     widgets::stepper(ui, &p, &mut self.cfg.notify_threshold_mb, 1, 100_000, l.tr("МБ", "MB"));
                 });
             });
@@ -99,8 +110,8 @@ impl App {
                     &p,
                     l.tr("Чистить автоматически", "Clean automatically"),
                     l.tr(
-                        "Только уровень «Высокий» и правила «удалять тихо». Остальное — только с вашего согласия.",
-                        "Only the High level and \"delete silently\" rules. Everything else needs your consent.",
+                        "Трогает только безопасное (уровень «Высокий») и правила папок с пометкой «удалять автоматически». Всё остальное — только с вашего согласия.",
+                        "Only touches safe items (the High level) and folder rules set to \"delete automatically\". Everything else needs your consent.",
                     ),
                     &mut self.cfg.auto_clean.enabled,
                 );
@@ -116,25 +127,24 @@ impl App {
                 );
                 schedule_row(ui, &p, l, &mut self.cfg.reminder.every, &mut self.cfg.reminder.unit);
             });
-            section(ui, &p, l.tr("Режим удаления", "Deletion mode"), |ui| {
-                let q = self.cfg.quarantine;
-                if radio_card(
-                    ui,
-                    &p,
-                    q == QuarantinePolicy::All,
-                    l.tr("В карантин", "To quarantine"),
-                    l.tr("Можно вернуть. Место освобождается после срока.", "Can be restored. Space is freed after the period."),
-                ) {
-                    self.cfg.quarantine = QuarantinePolicy::All;
-                }
-                if radio_card(
-                    ui,
-                    &p,
-                    q == QuarantinePolicy::MediumAndRules,
-                    l.tr("Умный режим", "Smart mode"),
+            section(ui, &p, l.tr("Что делать с удаляемым", "What happens to removed files"), |ui| {
+                ui.label(text(
                     l.tr(
-                        "Кэши удаляются сразу, сомнительное и правила — в карантин.",
-                        "Caches go at once; doubtful files and rules go to quarantine.",
+                        "Действует везде: при ручной очистке, в правилах папок и в автоочистке.",
+                        "Applies everywhere: manual cleaning, folder rules and scheduled cleaning.",
+                    ),
+                    12.0,
+                    p.t3,
+                ));
+                let recycle = self.cfg.quarantine.is_recycle();
+                if radio_card(
+                    ui,
+                    &p,
+                    recycle,
+                    l.tr("Удалять в Корзину (рекомендуется)", "Delete to the Recycle Bin (recommended)"),
+                    l.tr(
+                        "Файлы можно вернуть из Корзины в Проводнике. Временные кэши Windows и браузеров стираются сразу — они пересоздаются сами.",
+                        "You can restore files from the Recycle Bin in Explorer. Temporary Windows and browser caches are erased at once — they rebuild themselves.",
                     ),
                 ) {
                     self.cfg.quarantine = QuarantinePolicy::MediumAndRules;
@@ -142,26 +152,18 @@ impl App {
                 if radio_card(
                     ui,
                     &p,
-                    q == QuarantinePolicy::Off,
-                    l.tr("Сразу навсегда", "Permanently"),
-                    l.tr("Место освобождается мгновенно. Вернуть нельзя.", "Space is freed at once. Cannot be undone."),
+                    !recycle,
+                    l.tr("Удалять навсегда", "Delete permanently"),
+                    l.tr(
+                        "Место освобождается сразу. Вернуть файлы нельзя.",
+                        "Space is freed immediately. Files cannot be brought back.",
+                    ),
                 ) {
                     self.cfg.quarantine = QuarantinePolicy::Off;
                 }
-                if q != QuarantinePolicy::Off {
-                    ui.horizontal(|ui| {
-                        ui.label(text(l.tr("Хранить", "Keep for"), 13.0, p.t2));
-                        widgets::stepper(ui, &p, &mut self.cfg.quarantine_days, 1, 365, l.tr("дней", "days"));
-                    });
-                }
             });
+            ui.add_space(theme::PAD);
         });
-        let _ = (
-            alpha(p.acc, 0.1),
-            Btn::default(),
-            Kind::Ghost,
-            Layout::top_down(Align::Min),
-        );
     }
 }
 
@@ -172,9 +174,9 @@ fn schedule_row(
     every: &mut u32,
     unit: &mut Unit,
 ) {
-    ui.horizontal(|ui| {
-        ui.label(text(l.tr("Каждые", "Every"), 13.0, p.t2));
+    pw::form_row(ui, p, l.tr("Каждые", "Every"), |ui| {
         widgets::stepper(ui, p, every, 1, 999, "");
+        ui.add_space(8.0);
         let cur = match unit {
             Unit::Minutes | Unit::Hours => 0,
             Unit::Days => 1,
