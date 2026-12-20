@@ -74,7 +74,9 @@ mod imp {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::Shell::{
-        SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW,
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        SHEmptyRecycleBinW, SHFILEOPSTRUCTW, SHFileOperationW, SHQUERYRBINFO, SHQueryRecycleBinW,
+        ShellExecuteW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -149,6 +151,52 @@ mod imp {
         let w = wide(root);
         // SAFETY: `w` is NUL-terminated; a null window handle is allowed.
         unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), w.as_ptr(), FLAGS) == 0 }
+    }
+
+    /// Moves one file to the Recycle Bin (never deletes it for good: when Windows cannot
+    /// recycle it, the file stays where it is and `false` is returned).
+    pub fn recycle(path: &Path) -> bool {
+        use std::sync::Mutex;
+        // One shell operation at a time: the shell is not built for parallel callers.
+        static LOCK: Mutex<()> = Mutex::new(());
+        if !path.is_absolute() {
+            return false;
+        }
+        // pFrom is a list of paths, each NUL-terminated, ended by an extra NUL.
+        let mut from = wide(path);
+        from.push(0);
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: std::ptr::null_mut(),
+            wFunc: FO_DELETE,
+            pFrom: from.as_ptr(),
+            pTo: std::ptr::null(),
+            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as _,
+            fAnyOperationsAborted: 0,
+            hNameMappings: std::ptr::null_mut(),
+            lpszProgressTitle: std::ptr::null(),
+        };
+        let _guard = LOCK.lock();
+        // SAFETY: `op` points at a live, fully initialised struct and `from` is a
+        // double-NUL-terminated UTF-16 list that outlives the call.
+        let rc = unsafe { SHFileOperationW(&mut op) };
+        rc == 0 && op.fAnyOperationsAborted == 0 && !path.exists()
+    }
+
+    /// Opens the Recycle Bin in Explorer.
+    pub fn open_recycle_bin() {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+
+    /// Native "choose a folder" dialog. Blocks until the user answers: call from a thread.
+    pub fn pick_folder(title: &str, start: Option<&Path>) -> Option<PathBuf> {
+        let mut d = rfd::FileDialog::new().set_title(title);
+        if let Some(s) = start.filter(|s| s.is_dir()) {
+            d = d.set_directory(s);
+        }
+        d.pick_folder()
     }
 
     /// `true` when Windows has "animation effects" switched off.
@@ -301,6 +349,19 @@ mod imp {
     pub fn empty_recycle_bin(_: &Path) -> bool {
         true
     }
+    /// Development stand-in for the Recycle Bin: the freedesktop trash folder. Never
+    /// deletes for good.
+    pub fn recycle(path: &Path) -> bool {
+        let root = std::env::var_os("WINCLEANER_TRASH")
+            .map(PathBuf::from)
+            .or_else(|| dirs::data_dir().map(|d| d.join("Trash")));
+        root.is_some_and(|r| trash_into(&r, path))
+    }
+    pub fn open_recycle_bin() {}
+    /// No native dialog on development builds.
+    pub fn pick_folder(_title: &str, _start: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
     pub fn reduce_motion() -> bool {
         false
     }
@@ -323,6 +384,58 @@ mod imp {
         false
     }
     pub fn delete_task(_: &str) {}
+}
+
+/// Moves `path` into a freedesktop-style trash folder (`files/` + `info/`). Used by the
+/// non-Windows development build; the file is never deleted, only moved.
+pub fn trash_into(trash: &Path, path: &Path) -> bool {
+    use std::fs;
+    let Ok(abs) = path.canonicalize() else {
+        return false;
+    };
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    if fs::create_dir_all(&files).is_err() || fs::create_dir_all(&info).is_err() {
+        return false;
+    }
+    let base = abs
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let mut name = base.clone();
+    let mut n = 0;
+    while files.join(&name).exists() || info.join(format!("{name}.trashinfo")).exists() {
+        n += 1;
+        name = format!("{base}.{n}");
+    }
+    let enc: String = abs
+        .to_string_lossy()
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let stamp = Config::now_unix();
+    let meta = format!("[Trash Info]\nPath={enc}\nDeletionDate={stamp}\n");
+    let info_file = info.join(format!("{name}.trashinfo"));
+    if fs::write(&info_file, meta).is_err() {
+        return false;
+    }
+    let dst = files.join(&name);
+    let moved = fs::rename(&abs, &dst).is_ok()
+        || (fs::copy(&abs, &dst).is_ok() && {
+            let gone = fs::remove_file(&abs).is_ok();
+            if !gone {
+                let _ = fs::remove_file(&dst);
+            }
+            gone
+        });
+    if !moved {
+        let _ = fs::remove_file(&info_file);
+    }
+    moved
 }
 
 pub use imp::*;
@@ -362,6 +475,30 @@ pub fn curl_https(url: &str, max_bytes: u64, max_secs: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::schtasks_interval as iv;
+
+    #[test]
+    fn trash_moves_and_records_but_never_deletes() {
+        let d = std::env::temp_dir().join(format!("wc-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (f, trash) = (d.join("a b.txt"), d.join("trash"));
+        std::fs::write(&f, b"data").unwrap();
+        assert!(super::trash_into(&trash, &f));
+        assert!(!f.exists());
+        assert_eq!(std::fs::read(trash.join("files/a b.txt")).unwrap(), b"data");
+        let info = std::fs::read_to_string(trash.join("info/a b.txt.trashinfo")).unwrap();
+        assert!(info.contains("a%20b.txt"));
+        // same name again must not overwrite the first one
+        std::fs::write(&f, b"two").unwrap();
+        assert!(super::trash_into(&trash, &f));
+        assert_eq!(
+            std::fs::read(trash.join("files/a b.txt.1")).unwrap(),
+            b"two"
+        );
+        // a missing file is a failure, not a panic
+        assert!(!super::trash_into(&trash, &d.join("nope")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn interval_mapping() {

@@ -27,16 +27,112 @@ impl Unit {
     }
 }
 
-/// One finished cleaning, for the journal.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One category's share of a cleaning, for the journal detail.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistCat {
+    pub id: String,
+    pub title: String,
+    /// `high`, `medium` or `low`.
+    pub trust: String,
+    pub bytes: u64,
+    pub files: u64,
+}
+
+/// What the cleaning pipeline knows beyond the totals. Optional: callers that only have
+/// [`crate::scanner::CleanStats`] use [`Config::record`] and the detail stays empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistDetail {
+    /// Drive root the scan ran on, e.g. `C:`.
+    pub drive: String,
+    pub duration_ms: u64,
+    pub cats: Vec<HistCat>,
+}
+
+impl HistDetail {
+    /// Builds the detail from what the cleaning pipeline has: the categories that were
+    /// cleaned, the per-category `Event::Cleaned` stats (`id`, stats), the drive (`C:`)
+    /// and how long it took. Folder rules are titled with the rule's own name.
+    pub fn build(
+        cats: &[crate::rules::Category],
+        per_cat: &[(String, crate::scanner::CleanStats)],
+        drive: &str,
+        duration_ms: u64,
+        rules: &[RetentionRule],
+    ) -> Self {
+        let cats = per_cat
+            .iter()
+            .filter(|(_, s)| s.deleted > 0)
+            .map(|(id, s)| {
+                let trust = cats
+                    .iter()
+                    .find(|c| &c.id == id)
+                    .map_or("high", |c| match c.trust {
+                        crate::rules::Trust::High => "high",
+                        crate::rules::Trust::Medium => "medium",
+                        crate::rules::Trust::Low => "low",
+                    });
+                let title = id
+                    .strip_prefix("rule:")
+                    .and_then(|rid| rules.iter().find(|r| r.id == rid))
+                    .map(|r| {
+                        if r.name.is_empty() {
+                            r.folder.display().to_string()
+                        } else {
+                            r.name.clone()
+                        }
+                    })
+                    .unwrap_or_default();
+                HistCat {
+                    id: id.clone(),
+                    title,
+                    trust: trust.to_owned(),
+                    bytes: s.freed,
+                    files: s.deleted,
+                }
+            })
+            .collect();
+        Self {
+            drive: drive.trim_end_matches(['\\', '/']).to_owned(),
+            duration_ms,
+            cats,
+        }
+    }
+}
+
+/// One finished cleaning, for the journal. New fields are optional on disk, so
+/// journals written by older versions still load.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HistoryItem {
     pub unix: u64,
     /// `manual`, `auto` or `rule`.
     pub source: String,
     pub freed: u64,
     pub files: u64,
-    /// Files that went to quarantine (the rest were erased).
+    /// Files that were restorable afterwards: moved to the Recycle Bin (or, in journals
+    /// written before the Recycle Bin mode existed, to WinCleaner's own quarantine).
     pub quarantined: u64,
+    /// `recycle`, `permanent` or `mixed`; empty in journals from before this field existed.
+    pub mode: String,
+    pub drive: String,
+    pub duration_ms: u64,
+    /// Largest categories first (at most [`MAX_HIST_CATS`]).
+    pub cats: Vec<HistCat>,
+    /// Files that could not be removed (in use, no permission…).
+    pub errors: u64,
+    /// Id of the old own-quarantine batch this cleaning created, if any.
+    pub batch_id: String,
+}
+
+/// Categories kept per journal entry.
+pub const MAX_HIST_CATS: usize = 20;
+
+impl HistoryItem {
+    /// Entry written by the old own-quarantine mode (restorable from a quarantine batch).
+    pub fn is_legacy_quarantine(&self) -> bool {
+        self.mode.is_empty() && self.quarantined > 0
+    }
 }
 
 /// Window theme.
@@ -48,15 +144,26 @@ pub enum ThemeMode {
 }
 
 /// What happens to files WinCleaner removes.
+///
+/// The type keeps its historical name; in the interface it is the "deletion mode":
+/// Recycle Bin (default) or permanent. Journals from the old quarantine era load too
+/// (`All` and `MediumAndRules` both mean "Recycle Bin" now).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuarantinePolicy {
     /// Delete permanently, always.
     Off,
-    /// Quarantine (restorable) medium-trust files and files removed by folder rules;
-    /// regenerable caches are deleted permanently so space is really freed.
+    /// Move to the Recycle Bin, so the user can bring files back from Explorer.
+    /// Regenerable built-in caches (High trust: temp files, browser caches…) are erased
+    /// at once, because filling the Bin with them would not free any space.
+    #[serde(alias = "All")]
     MediumAndRules,
-    /// Quarantine everything.
-    All,
+}
+
+impl QuarantinePolicy {
+    /// `true` for the Recycle Bin mode.
+    pub fn is_recycle(self) -> bool {
+        self == QuarantinePolicy::MediumAndRules
+    }
 }
 
 /// "Delete files in `folder` older than N" — a user-defined retention rule.
@@ -72,9 +179,13 @@ pub struct RetentionRule {
     pub patterns: Vec<String>,
     pub recursive: bool,
     pub enabled: bool,
-    /// Delete in the background without asking (to quarantine). Otherwise the rule only
+    /// Delete in the background without asking (to the Recycle Bin, or for good in permanent
+    /// mode). Otherwise the rule only
     /// shows its findings in the results and waits for the user.
     pub silent: bool,
+    /// The user confirmed that this rule may delete without asking. Without it a
+    /// "delete automatically" rule behaves like "ask first".
+    pub silent_confirmed: bool,
 }
 
 impl Default for RetentionRule {
@@ -89,6 +200,7 @@ impl Default for RetentionRule {
             recursive: true,
             enabled: true,
             silent: false,
+            silent_confirmed: false,
         }
     }
 }
@@ -138,8 +250,9 @@ pub struct Config {
     pub reminder: Schedule,
     pub last_clean_unix: u64,
     pub total_freed_bytes: u64,
+    /// Deletion mode (Recycle Bin or permanent), for manual cleaning, rules and auto-clean.
     pub quarantine: QuarantinePolicy,
-    /// Quarantined files are purged after this many days.
+    /// Legacy: batches in WinCleaner's old quarantine are purged after this many days.
     pub quarantine_days: u32,
     pub rules: Vec<RetentionRule>,
     /// Use the knowledge bases (bundled rules, Microsoft Disk Cleanup, optional Winapp2).
@@ -256,17 +369,44 @@ impl Config {
             .unwrap_or_else(|| cat.default_enabled())
     }
 
-    /// Adds a journal line (keeps the last 100).
+    /// Adds a journal line without per-category detail (keeps the last 100).
     pub fn record(&mut self, source: &str, unix: u64, s: &crate::scanner::CleanStats) {
+        self.record_detailed(source, unix, s, HistDetail::default());
+    }
+
+    /// Adds a journal line with drive, duration and the per-category breakdown.
+    pub fn record_detailed(
+        &mut self,
+        source: &str,
+        unix: u64,
+        s: &crate::scanner::CleanStats,
+        mut detail: HistDetail,
+    ) {
         if s.deleted == 0 {
             return;
         }
+        detail.cats.retain(|c| c.files > 0 || c.bytes > 0);
+        detail.cats.sort_by_key(|c| std::cmp::Reverse(c.bytes));
+        detail.cats.truncate(MAX_HIST_CATS);
+        let mode = if s.quarantined == 0 {
+            "permanent"
+        } else if s.quarantined >= s.deleted {
+            "recycle"
+        } else {
+            "mixed"
+        };
         self.history.push(HistoryItem {
             unix,
             source: source.to_owned(),
             freed: s.freed,
             files: s.deleted,
             quarantined: s.quarantined,
+            mode: mode.to_owned(),
+            drive: detail.drive,
+            duration_ms: detail.duration_ms,
+            cats: detail.cats,
+            errors: s.failed,
+            batch_id: String::new(),
         });
         let n = self.history.len();
         if n > 100 {

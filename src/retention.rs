@@ -16,6 +16,11 @@ pub enum RuleError {
     SyncFolder,
     /// Retention shorter than one hour would wipe files that are still in use.
     TooShort,
+    /// A rule that deletes without asking must be confirmed by the user once.
+    NotConfirmed,
+    /// Personal folders (Documents, Desktop, Pictures, Videos, Music, Downloads) need a
+    /// file-type mask or an age of at least one day before they may be cleaned silently.
+    PersonalTooBroad,
 }
 
 fn norm(p: &Path) -> String {
@@ -153,6 +158,45 @@ pub fn validate_folder(path: &Path) -> Result<(), RuleError> {
     }
 }
 
+/// `true` for folders inside a user's Documents, Desktop, Pictures, Videos, Music or
+/// Downloads (the folders themselves are already [`is_protected`]).
+pub fn is_personal_subtree(path: &Path) -> bool {
+    let n = norm(path);
+    let b = n.as_bytes();
+    let has_drive = n.len() >= 3 && b[1] == b':' && b[2] == b'/';
+    let rest = if has_drive {
+        &n[3..]
+    } else {
+        n.trim_start_matches('/')
+    };
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    let home = if has_drive { "users" } else { "home" };
+    parts.len() >= 3
+        && parts[0] == home
+        && [
+            "documents",
+            "desktop",
+            "pictures",
+            "videos",
+            "music",
+            "downloads",
+        ]
+        .contains(&parts[2])
+}
+
+/// Extra checks for a rule that deletes in the background without asking.
+pub fn validate_silent(rule: &crate::config::RetentionRule) -> Result<(), RuleError> {
+    if !rule.silent_confirmed {
+        return Err(RuleError::NotConfirmed);
+    }
+    let canon = std::fs::canonicalize(&rule.folder).unwrap_or_else(|_| rule.folder.clone());
+    let personal = is_personal_subtree(&rule.folder) || is_personal_subtree(&canon);
+    if personal && rule.patterns.is_empty() && rule.older_than_minutes() < 24 * 60 {
+        return Err(RuleError::PersonalTooBroad);
+    }
+    Ok(())
+}
+
 /// Full check of a user rule; returns the canonical folder the rule will really use.
 /// Both the path as typed and the resolved path must pass, so a junction pointing at
 /// `C:\Windows` is caught, and the rule can't change meaning later via `..`.
@@ -179,6 +223,29 @@ mod tests {
 
     fn p(s: &str) -> bool {
         is_protected(Path::new(s))
+    }
+
+    #[test]
+    fn silent_rules_need_confirmation_and_care_in_personal_folders() {
+        use crate::config::RetentionRule;
+        let mut r = RetentionRule {
+            folder: "C:\\Users\\Ann\\Documents\\Work".into(),
+            older_than: 3,
+            unit: crate::config::Unit::Hours,
+            silent: true,
+            ..RetentionRule::default()
+        };
+        assert!(is_personal_subtree(&r.folder));
+        assert!(!is_personal_subtree(Path::new("D:\\Recordings")));
+        assert_eq!(validate_silent(&r), Err(RuleError::NotConfirmed));
+        r.silent_confirmed = true;
+        assert_eq!(validate_silent(&r), Err(RuleError::PersonalTooBroad));
+        r.patterns = vec!["*.tmp".into()];
+        assert_eq!(validate_silent(&r), Ok(()));
+        r.patterns.clear();
+        r.older_than = 2;
+        r.unit = crate::config::Unit::Days;
+        assert_eq!(validate_silent(&r), Ok(()));
     }
 
     #[test]
