@@ -158,6 +158,9 @@ pub struct Config {
     pub last_freed_bytes: u64,
     /// Bytes found per group (`System`, `Browsers`…) in the last scan.
     pub group_sizes: BTreeMap<String, u64>,
+    /// Look for a newer release on GitHub when the app starts.
+    pub update_check: bool,
+    pub last_update_check_unix: u64,
 }
 
 impl Default for Schedule {
@@ -205,6 +208,8 @@ impl Default for Config {
             last_found_bytes: 0,
             last_freed_bytes: 0,
             group_sizes: BTreeMap::new(),
+            update_check: true,
+            last_update_check_unix: 0,
         }
     }
 }

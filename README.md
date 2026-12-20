@@ -63,16 +63,18 @@ WinCleaner has no background service. Everything is a normal Windows scheduled t
 
 ## ⬇️ Install
 
-1. Download `WinCleaner.exe` from the [latest release](https://github.com/Jeredpoi/WinCleaner/releases/latest) (or the `.zip`).
-2. *(Optional)* verify it — each file has a `.sha256` next to it:
+1. Download `WinCleaner-Setup-<version>.exe` from the [latest release](https://github.com/Jeredpoi/WinCleaner/releases/latest).
+2. *(Optional)* verify it — the `.sha256` file next to it holds the expected checksum:
    ```powershell
-   (Get-FileHash .\WinCleaner.exe -Algorithm SHA256).Hash.ToLower()
-   Get-Content .\WinCleaner.exe.sha256
+   (Get-FileHash .\WinCleaner-Setup-*.exe -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\WinCleaner-Setup-*.exe.sha256
    ```
-   The two lines must be identical.
-3. Run it. Some system locations need *Run as administrator*; the app tells you how many it skipped.
+   The two values must match.
+3. Run the installer. It installs for your user (no administrator prompt) and offers a desktop shortcut.
 
-> The binary is not code-signed yet, so Windows SmartScreen may warn on first launch (“More info → Run anyway”).
+**Updates are built in:** the app checks GitHub for a newer release on start (can be turned off in *Settings → Updates*), and with your consent downloads the installer, verifies its checksum and updates itself.
+
+> The installer is not code-signed yet, so Windows SmartScreen may warn on first launch (“More info → Run anyway”). Some system locations need *Run as administrator*; the app tells you how many it skipped.
 
 ## 🛠️ Build from source
 
@@ -115,6 +117,6 @@ WinCleaner is **source-available, not open source**. You may read and audit the 
 - 📅 Правила для папок («видео хранить 3 дня»), расписание автоочистки, напоминания, проверка при старте Windows с уведомлением «найдено 4,2 ГБ, можно безопасно удалить».
 - ☁️ Cloud Intelligence — необязательные подсказки из баз знаний; решение всегда принимает локальная проверка, данные о ваших файлах не отправляются.
 
-**Скачать:** [последний релиз](https://github.com/Jeredpoi/WinCleaner/releases/latest) → `WinCleaner.exe`. Рядом лежит `.sha256` — контрольная сумма для проверки целостности файла.
+**Скачать:** [последний релиз](https://github.com/Jeredpoi/WinCleaner/releases/latest) → `WinCleaner-Setup-<версия>.exe`. Установщик предложит ярлык на рабочем столе, дальше приложение обновляется само (с вашего согласия). Рядом лежит `.sha256` — контрольная сумма для проверки целостности.
 
 Лицензия — «исходники доступны, но не для копирования» ([WSAL](LICENSE)): читать и проверять код можно, личное некоммерческое использование бесплатно.

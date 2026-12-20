@@ -113,7 +113,7 @@ pub fn load() -> Loaded {
 }
 
 fn fetch(name: &str) -> Option<String> {
-    let out = crate::sys::curl_https(&format!("{BASE_URL}{name}"), MAX_BYTES as u64)?;
+    let out = crate::sys::curl_https(&format!("{BASE_URL}{name}"), MAX_BYTES as u64, 25)?;
     String::from_utf8(out).ok()
 }
 

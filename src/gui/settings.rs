@@ -1,10 +1,10 @@
 //! "Settings": language, appearance, protection and the knowledge bases.
 
-use super::App;
 use super::auto_page::section;
 use super::icons::{self, Icon};
 use super::theme::{self, ACCENTS, accent_color};
 use super::widgets::{self, Btn, Kind, button, mono, text};
+use super::{App, Upd};
 use crate::config::{Lang, ThemeMode};
 use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
 use std::time::Instant;
@@ -109,6 +109,48 @@ impl App {
                 if self.set_ui.new_excl.contains(['*', '?']) {
                     ui.label(text(l.tr("Маски пока не поддерживаются — укажите папку или файл.", "Masks are not supported yet — enter a folder or a file."), 12.0, p.me));
                 }
+            });
+            section(ui, &p, l.tr("Обновления", "Updates"), |ui| {
+                ui.label(text(format!("{} {}", l.tr("Установленная версия:", "Installed version:"), crate::update::CURRENT),
+                    13.0,
+                    p.t1,
+                ));
+                let status = match &self.upd {
+                    Upd::Idle => String::new(),
+                    Upd::Checking => l.tr("Проверяю…", "Checking…").to_string(),
+                    Upd::UpToDate => l.tr("У вас последняя версия.", "You are up to date.").to_string(),
+                    Upd::Available(r) => format!("{} {}", l.tr("Доступна новая версия", "New version available:"), r.version),
+                    Upd::Downloading(r) => format!("{} {}…", l.tr("Скачиваю и устанавливаю версию", "Downloading and installing version"), r.version),
+                    Upd::Failed(e) => format!("{} {e}", l.tr("Не удалось:", "Failed:")),
+                };
+                if !status.is_empty() {
+                    let col = if matches!(self.upd, Upd::Failed(_)) { p.lo } else { p.t2 };
+                    ui.label(text(status.clone(), 12.5, col));
+                }
+                if let Upd::Available(r) = &self.upd {
+                    if !r.notes.trim().is_empty() {
+                        let short: String = r.notes.trim().chars().take(400).collect();
+                        ui.label(text(short, 12.0, p.t3));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let busy = matches!(self.upd, Upd::Checking | Upd::Downloading(_));
+                    if let Upd::Available(r) = self.upd.clone() {
+                        if button(ui, &p, l.tr("Обновить и перезапустить", "Update and restart"), Kind::Primary, Btn::default()).clicked() {
+                            self.install_update(r);
+                        }
+                    }
+                    if button(ui, &p, l.tr("Проверить обновления", "Check for updates"), Kind::Secondary, Btn { disabled: busy, ..Btn::default() }).clicked() {
+                        self.check_updates();
+                    }
+                });
+                widgets::switch_row(
+                    ui,
+                    &p,
+                    l.tr("Проверять при запуске", "Check on start"),
+                    l.tr("Раз в несколько часов приложение спрашивает GitHub о новой версии. Ставится только с вашего согласия.", "Every few hours the app asks GitHub for a newer version. It installs only with your consent."),
+                    &mut self.cfg.update_check,
+                );
             });
             section(ui, &p, "Cloud Intelligence", |ui| {
                 ui.label(text(
