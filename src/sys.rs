@@ -1,0 +1,299 @@
+//! Everything that talks to Windows: drives, Recycle Bin, elevation,
+//! notifications, autostart and Task Scheduler. Non-Windows builds get
+//! harmless stubs so the engine can be developed and tested anywhere.
+
+use crate::config::{Config, Lang, Schedule};
+use crate::scanner::Stats;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct Drive {
+    pub root: PathBuf,
+    pub total: u64,
+    pub free: u64,
+}
+
+impl Drive {
+    pub fn used(&self) -> u64 {
+        self.total.saturating_sub(self.free)
+    }
+    pub fn letter(&self) -> String {
+        self.root
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_string()
+    }
+}
+
+pub const TASK_AUTOCLEAN: &str = "WinCleaner\\AutoClean";
+pub const TASK_REMINDER: &str = "WinCleaner\\Reminder";
+#[cfg(windows)]
+const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// Translates "every N minutes" into the closest `schtasks` (`/SC`, `/MO`) pair.
+pub fn schtasks_interval(total_minutes: u64) -> (&'static str, u64) {
+    let m = total_minutes.max(1);
+    if m < 60 {
+        ("MINUTE", m)
+    } else if m < 24 * 60 {
+        ("HOURLY", ((m + 30) / 60).clamp(1, 23))
+    } else {
+        ("DAILY", ((m + 720) / 1440).clamp(1, 365))
+    }
+}
+
+/// Registers / removes everything the config asks for (startup entry + scheduled tasks).
+pub fn apply_system_settings(cfg: &Config) {
+    set_autostart(cfg.run_at_startup && (cfg.startup_scan || cfg.startup_notify));
+    apply_task(TASK_AUTOCLEAN, "--auto-clean", &cfg.auto_clean);
+    apply_task(TASK_REMINDER, "--remind", &cfg.reminder);
+}
+
+fn apply_task(name: &str, arg: &str, s: &Schedule) {
+    if s.enabled {
+        let (sc, mo) = schtasks_interval(s.total_minutes());
+        create_task(name, arg, sc, mo);
+    } else {
+        delete_task(name);
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::UI::Shell::{
+        SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    const DRIVE_FIXED: u32 = 3;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+        s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    fn run_hidden(cmd: &str, args: &[&str]) -> bool {
+        Command::new(cmd)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn system_language() -> Lang {
+        // SAFETY: plain query without arguments.
+        let id = unsafe { GetUserDefaultUILanguage() };
+        if id & 0x3ff == 0x19 {
+            Lang::Ru
+        } else {
+            Lang::En
+        }
+    }
+
+    pub fn fixed_drives() -> Vec<Drive> {
+        // SAFETY: plain query without arguments.
+        let mask = unsafe { GetLogicalDrives() };
+        (0..26u8)
+            .filter(|i| mask & (1 << i) != 0)
+            .filter_map(|i| {
+                let root = PathBuf::from(format!("{}:\\", (b'A' + i) as char));
+                let w = wide(&root);
+                // SAFETY: `w` is a valid NUL-terminated UTF-16 string.
+                if unsafe { GetDriveTypeW(w.as_ptr()) } != DRIVE_FIXED {
+                    return None;
+                }
+                let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+                // SAFETY: pointers reference live locals.
+                let ok =
+                    unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) };
+                (ok != 0).then_some(Drive { root, total, free })
+            })
+            .collect()
+    }
+
+    pub fn recycle_bin_size(root: &Path) -> Stats {
+        let w = wide(root);
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            i64Size: 0,
+            i64NumItems: 0,
+        };
+        // SAFETY: `w` is NUL-terminated and `info` is a correctly sized, live struct.
+        let hr = unsafe { SHQueryRecycleBinW(w.as_ptr(), &mut info) };
+        if hr == 0 {
+            Stats {
+                bytes: info.i64Size.max(0) as u64,
+                files: info.i64NumItems.max(0) as u64,
+            }
+        } else {
+            Stats::default()
+        }
+    }
+
+    pub fn empty_recycle_bin(root: &Path) -> bool {
+        const FLAGS: u32 = 0x1 | 0x2 | 0x4; // no confirmation, no progress UI, no sound
+        let w = wide(root);
+        // SAFETY: `w` is NUL-terminated; a null window handle is allowed.
+        unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), w.as_ptr(), FLAGS) == 0 }
+    }
+
+    pub fn is_elevated() -> bool {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: out-pointers reference live locals; the handle is closed below.
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&mut e as *mut TOKEN_ELEVATION).cast(),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            );
+            CloseHandle(token);
+            ok != 0 && e.TokenIsElevated != 0
+        }
+    }
+
+    /// Starts a fresh elevated copy of this program. Returns `true` if the user accepted the UAC prompt.
+    pub fn relaunch_as_admin() -> bool {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let (verb, file) = (wide("runas"), wide(exe));
+        // SAFETY: all strings are NUL-terminated and outlive the call.
+        let r = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        (r as usize) > 32
+    }
+
+    pub fn notify(title: &str, body: &str) {
+        use tauri_winrt_notification::{Duration, Toast};
+        let _ = Toast::new(Toast::POWERSHELL_APP_ID)
+            .title(title)
+            .text1(body)
+            .duration(Duration::Long)
+            .show();
+    }
+
+    pub fn set_autostart(on: bool) {
+        if on {
+            if let Ok(exe) = std::env::current_exe() {
+                let cmd = format!("\"{}\" --startup", exe.display());
+                run_hidden(
+                    "reg",
+                    &[
+                        "add",
+                        RUN_KEY,
+                        "/v",
+                        "WinCleaner",
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &cmd,
+                        "/f",
+                    ],
+                );
+            }
+        } else {
+            run_hidden("reg", &["delete", RUN_KEY, "/v", "WinCleaner", "/f"]);
+        }
+    }
+
+    pub fn create_task(name: &str, arg: &str, sc: &str, mo: u64) -> bool {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let tr = format!("\"{}\" {arg}", exe.display());
+        let mo = mo.to_string();
+        let mut args = vec![
+            "/Create", "/TN", name, "/TR", &tr, "/SC", sc, "/MO", &mo, "/F",
+        ];
+        if is_elevated() {
+            args.extend(["/RL", "HIGHEST"]);
+        }
+        run_hidden("schtasks", &args)
+    }
+
+    pub fn delete_task(name: &str) {
+        run_hidden("schtasks", &["/Delete", "/TN", name, "/F"]);
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn system_language() -> Lang {
+        match std::env::var("LANG") {
+            Ok(l) if l.starts_with("ru") => Lang::Ru,
+            _ => Lang::En,
+        }
+    }
+    pub fn fixed_drives() -> Vec<Drive> {
+        Vec::new()
+    }
+    pub fn recycle_bin_size(_: &Path) -> Stats {
+        Stats::default()
+    }
+    pub fn empty_recycle_bin(_: &Path) -> bool {
+        true
+    }
+    pub fn is_elevated() -> bool {
+        false
+    }
+    pub fn relaunch_as_admin() -> bool {
+        false
+    }
+    pub fn notify(title: &str, body: &str) {
+        eprintln!("[notification] {title}: {body}");
+    }
+    pub fn set_autostart(_: bool) {}
+    pub fn create_task(_: &str, _: &str, _: &str, _: u64) -> bool {
+        false
+    }
+    pub fn delete_task(_: &str) {}
+}
+
+pub use imp::*;
+
+#[cfg(test)]
+mod tests {
+    use super::schtasks_interval as iv;
+
+    #[test]
+    fn interval_mapping() {
+        assert_eq!(iv(30), ("MINUTE", 30));
+        assert_eq!(iv(60), ("HOURLY", 1));
+        assert_eq!(iv(6 * 60), ("HOURLY", 6));
+        assert_eq!(iv(23 * 60), ("HOURLY", 23));
+        assert_eq!(iv(24 * 60), ("DAILY", 1));
+        assert_eq!(iv(3 * 24 * 60), ("DAILY", 3));
+        assert_eq!(iv(0), ("MINUTE", 1));
+    }
+}
