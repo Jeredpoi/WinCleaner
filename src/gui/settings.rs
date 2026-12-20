@@ -33,12 +33,18 @@ impl App {
             ),
             |_| {},
         );
+        let mut restart_tour = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             section(ui, &p, l.tr("Общие", "General"), |ui| {
                 pw::form_row(ui, &p, l.tr("Язык", "Language"), |ui| {
                     let cur = usize::from(self.cfg.lang == Lang::En);
                     if let Some(i) = widgets::segmented(ui, &p, &["Русский", "English"], cur) {
                         self.cfg.lang = if i == 0 { Lang::Ru } else { Lang::En };
+                    }
+                });
+                pw::form_row(ui, &p, l.tr("Знакомство", "Intro"), |ui| {
+                    if button(ui, &p, l.tr("Показать тур заново", "Show the tour again"), Kind::Secondary, Btn::default()).clicked() {
+                        restart_tour = true;
                     }
                 });
                 pw::form_row(ui, &p, l.tr("Тема", "Theme"), |ui| {
@@ -239,5 +245,8 @@ impl App {
             });
             ui.add_space(theme::PAD);
         });
+        if restart_tour {
+            self.restart_tour();
+        }
     }
 }

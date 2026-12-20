@@ -685,8 +685,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
+                // Keep the subtitle clear of the action buttons on the right.
+                ui.set_max_width((ui.available_width() - 340.0).max(240.0));
                 ui.label(semi(title, 20.0, p.t1));
-                ui.label(text(sub, 13.0, p.t3));
+                ui.add(egui::Label::new(text(sub, 13.0, p.t3)).truncate());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), actions);
         });

@@ -1259,13 +1259,15 @@ fn legend_row(
     let pt = ui.painter();
     pt.rect_filled(rect, CornerRadius::same(6), alpha(p.bg3, h));
     widgets::trust_glyph(pt, p, pos2(rect.left() + 13.0, rect.center().y), 12.0, t);
-    pt.text(
-        pos2(rect.left() + 28.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        widgets::trust_name(l, t),
-        FontId::new(12.5, theme::semi()),
-        p.trust_color(t),
-    );
+    let name_w = pt
+        .text(
+            pos2(rect.left() + 28.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            widgets::trust_name(l, t),
+            FontId::new(12.5, theme::semi()),
+            p.trust_color(t),
+        )
+        .width();
     let (bytes, sel) = match t {
         Trust::High => (tot.safe_bytes, tot.safe_sel),
         Trust::Medium => (tot.review_bytes, tot.review_sel),
@@ -1286,7 +1288,7 @@ fn legend_row(
         _ => l.tr("выбрано часть", "partly selected"),
     };
     pt.text(
-        pos2(rect.left() + 96.0, rect.center().y),
+        pos2(rect.left() + 28.0 + name_w + 10.0, rect.center().y),
         Align2::LEFT_CENTER,
         status,
         FontId::proportional(11.5),
